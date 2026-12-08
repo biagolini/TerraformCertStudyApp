@@ -7,7 +7,14 @@ import { PacksService } from '../../core/services/packs.service';
 import { toPackContext } from '../../core/models/pack.model';
 import { SettingsService } from '../../core/services/settings.service';
 import { I18nService } from '../../core/i18n/i18n.service';
-import { COPILOT_ACTIONS, COPILOT_ACTION_INSTRUCTIONS, CONCEPT_APPLY_REQUEST, CopilotAction, buildConceptProposalRequest, extractUpdatedNote } from '../../core/utils/assistant-prompt.util';
+import { COPILOT_ACTIONS, COPILOT_ACTION_INSTRUCTIONS, CONCEPT_APPLY_REQUEST, CopilotAction, buildConceptProposalRequest } from '../../core/utils/assistant-prompt.util';
+import { applyNoteEdits, parseNoteEdits } from '../../core/utils/note-edit.util';
+
+const EDIT_MARKER = /^\s*===\s*EDIT\s*===\s*$/im;
+
+function hasEditBlocks(content: string): boolean {
+  return EDIT_MARKER.test(content);
+}
 import { ConceptRequest } from '../../core/services/note-integration.service';
 import { examPath } from '../../core/utils/routes.util';
 import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.component';
@@ -18,14 +25,18 @@ interface CopilotMessage {
   content: string;
   /** Short label shown instead of the long instruction (one-click actions) or the full updated note (applied concept). */
   label?: string;
-  /** The reply that rewrote the note after "Apply to note". */
+  /** The reply's edits were handed to the editor as a highlighted change to approve. */
   applied?: boolean;
+  /** The reply hit the model's output limit and is incomplete. */
+  truncated?: boolean;
 }
 
 /**
  * Side panel that reads the note being edited and answers through Bedrock
- * (/converse streaming). Replies are Markdown the user can insert at the
- * cursor, append, or use to replace the note; nothing is applied without a click.
+ * (/converse streaming). A reply that changes the note carries edit blocks,
+ * which the editor shows highlighted in the note to approve or discard; other
+ * replies are Markdown the user can insert at the cursor, append, or use to
+ * replace the note. Nothing is applied without a click.
  * The conversation lives only for the editing session (per note id).
  */
 @Component({
@@ -47,6 +58,9 @@ interface CopilotMessage {
         <div class="concept">
           <span class="ui-label">{{ i18n.t('notes.conceptFrom') }}</span>
           <strong class="concept-title">{{ c.question.title }}</strong>
+          @if (conceptPending()) {
+            <span class="ui-faint concept-hint">{{ i18n.t('notes.conceptReady') }}</span>
+          }
           @if (c.fromQuiz) {
             <button type="button" class="ui-link" (click)="backToQuiz(c.packId)"><app-icon name="arrow-left" size="12" /> {{ i18n.t('notes.backToQuiz') }}</button>
           }
@@ -66,15 +80,19 @@ interface CopilotMessage {
             @if (m.role === 'user') {
               <p>{{ m.label ?? m.content }}</p>
             } @else if (m.applied) {
-              <p class="applied"><app-icon name="check" size="14" /> {{ m.label }}</p>
-              @if (undoMarkdown() !== null && $last) {
-                <div class="msg-actions">
-                  <button type="button" class="ui-btn ui-btn-sm" (click)="undo()"><app-icon name="rotate-ccw" size="14" /> {{ i18n.t('notes.undoConcept') }}</button>
-                </div>
+              @if (explanation(m.content); as text) {
+                <app-markdown-renderer [source]="text" />
               }
+              <p class="applied"><app-icon name="check" size="14" /> {{ m.label }}</p>
             } @else {
               <app-markdown-renderer [source]="m.content" />
-              @if (concept() && $last && !streaming()) {
+              @if (m.truncated) {
+                <p class="truncated" role="note"><app-icon name="flag" size="14" /> {{ i18n.t('notes.replyCutOff') }}</p>
+              }
+              @if ($last && !streaming() && !hasEdits(m.content)) {
+                @if (proposalPending()) {
+                  <p class="truncated" role="note"><app-icon name="flag" size="14" /> {{ i18n.t('notes.noNewChange') }}</p>
+                }
                 <div class="msg-actions">
                   <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" (click)="applyConcept()"><app-icon name="check" size="14" /> {{ i18n.t('notes.applyConcept') }}</button>
                 </div>
@@ -82,7 +100,9 @@ interface CopilotMessage {
               <div class="msg-actions">
                 <button type="button" class="ui-btn ui-btn-sm" (click)="insert.emit(m.content)">{{ i18n.t('notes.insertAtCursor') }}</button>
                 <button type="button" class="ui-btn ui-btn-sm" (click)="append.emit(m.content)">{{ i18n.t('notes.appendToNote') }}</button>
-                <button type="button" class="ui-btn ui-btn-sm" (click)="confirmReplace.set($index)">{{ i18n.t('notes.replaceNote') }}</button>
+                @if (!m.truncated) {
+                  <button type="button" class="ui-btn ui-btn-sm" (click)="confirmReplace.set($index)">{{ i18n.t('notes.replaceNote') }}</button>
+                }
                 <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" (click)="copy(m.content)">{{ copied() === $index ? i18n.t('notes.copied') : i18n.t('notes.copy') }}</button>
               </div>
               @if (confirmReplace() === $index) {
@@ -98,7 +118,12 @@ interface CopilotMessage {
         @if (streaming()) {
           <div class="msg">
             @if (draft()) {
-              <app-markdown-renderer [source]="draft()" />
+              @if (explanation(draft()); as text) {
+                <app-markdown-renderer [source]="text" />
+              }
+              @if (hasEdits(draft())) {
+                <p class="ui-muted">{{ i18n.t('notes.preparingChange') }}</p>
+              }
             } @else {
               <p class="ui-muted">{{ i18n.t('tutor.thinking') }}</p>
             }
@@ -108,13 +133,13 @@ interface CopilotMessage {
           <p class="error" role="alert">{{ error() }}</p>
         }
       </div>
-      <form class="composer" (ngSubmit)="ask(question)">
+      <form class="composer" (ngSubmit)="ask(question())">
         <label class="ui-sr-only" for="copilot-input">{{ i18n.t('notes.copilotPlaceholder') }}</label>
-        <textarea id="copilot-input" class="ui-input" name="q" rows="2" [(ngModel)]="question" [placeholder]="i18n.t('notes.copilotPlaceholder')" (keydown.enter)="onEnter($event)"></textarea>
+        <textarea #input id="copilot-input" class="ui-input" name="q" [attr.rows]="conceptPending() ? 4 : 2" [(ngModel)]="question" [placeholder]="i18n.t('notes.copilotPlaceholder')" (keydown.enter)="onEnter($event)"></textarea>
         @if (streaming()) {
           <button type="button" class="ui-btn" (click)="stop()">{{ i18n.t('tutor.stop') }}</button>
         } @else {
-          <button type="submit" class="ui-btn ui-btn-accent" [disabled]="!question.trim()">{{ i18n.t('tutor.send') }}</button>
+          <button type="submit" class="ui-btn ui-btn-accent" [disabled]="!question().trim()">{{ i18n.t('tutor.send') }}</button>
         }
       </form>
       <app-ai-disclaimer />
@@ -212,6 +237,16 @@ interface CopilotMessage {
       .concept-title {
         font-size: var(--font-size-sm);
       }
+      .concept-hint {
+        font-size: var(--font-size-xs);
+      }
+      .truncated {
+        display: flex;
+        align-items: center;
+        gap: var(--space-xs);
+        color: var(--color-amber);
+        font-size: var(--font-size-sm);
+      }
       .applied {
         display: flex;
         align-items: center;
@@ -231,20 +266,26 @@ export class NoteCopilotComponent {
 
   readonly noteId = input.required<string>();
   readonly title = input.required<string>();
+  /** The note as the copilot should see it: with a proposal awaiting approval already applied. */
   readonly markdown = input.required<string>();
-  /** A mock-exam question whose concept should go into this note: starts with a proposal, edits only on "Apply to note". */
+  /** A mock-exam question whose concept should go into this note: pre-fills the request; the reply proposes edits to approve. */
   readonly concept = input<ConceptRequest | null>(null);
+  /** The editor still shows a change from an earlier reply, waiting for approval. */
+  readonly proposalPending = input(false);
   readonly insert = output<string>();
   readonly append = output<string>();
   readonly replace = output<string>();
-  /** Puts back the exact previous text (Undo). */
-  readonly restore = output<string>();
+  /** A change the AI wants to make, for the editor to show as a diff and the student to approve. */
+  readonly propose = output<{ before: string; after: string }>();
   readonly closed = output<void>();
 
   private readonly thread = viewChild<ElementRef<HTMLElement>>('thread');
 
   protected readonly actions = COPILOT_ACTIONS;
-  protected question = '';
+  readonly question = signal('');
+  /** A concept request waiting in the composer; the first send carries the question with it. */
+  readonly conceptPending = signal<ConceptRequest | null>(null);
+  private readonly input = viewChild<ElementRef<HTMLTextAreaElement>>('input');
   readonly messages = signal<CopilotMessage[]>([]);
   readonly streaming = signal(false);
   readonly draft = signal('');
@@ -252,35 +293,36 @@ export class NoteCopilotComponent {
   readonly confirmReplace = signal<number | null>(null);
   readonly copied = signal<number | null>(null);
   private controller: AbortController | null = null;
-  /** The note before the last applied concept, for Undo. */
-  readonly undoMarkdown = signal<string | null>(null);
   private conceptStarted: string | null = null;
 
   constructor() {
-    // A concept request starts the conversation with the proposal (once per question).
+    // A concept request pre-fills the composer (once per question) instead of
+    // sending right away: the student can adjust the request, or just press Enter.
     effect(() => {
       const c = this.concept();
       if (!c || this.conceptStarted === c.question.id) return;
       this.conceptStarted = c.question.id;
-      untracked(() =>
-        void this.send(
-          buildConceptProposalRequest(c.question, c.selected, c.tutor),
-          this.i18n.t('notes.conceptAsk', { title: c.question.title }),
-        ),
-      );
+      untracked(() => {
+        this.conceptPending.set(c);
+        this.question.set(this.i18n.t('notes.conceptAsk', { title: c.question.title }));
+        requestAnimationFrame(() => this.input()?.nativeElement.focus());
+      });
     });
   }
 
-  /** The student authorized the proposal: get the full updated note and put it in the editor. */
+  /** The last reply described a change in prose: ask for it as edit blocks, to show in the note as a diff to approve. */
   applyConcept(): void {
     void this.send(CONCEPT_APPLY_REQUEST, this.i18n.t('notes.applyConcept'), true);
   }
 
-  undo(): void {
-    const previous = this.undoMarkdown();
-    if (previous === null) return;
-    this.undoMarkdown.set(null);
-    this.restore.emit(previous);
+
+  /** A reply's prose, without its edit blocks (those are shown in the note as a diff). */
+  explanation(content: string): string {
+    return content.split(EDIT_MARKER)[0].replace(/^\s*===\s*EXPLANATION\s*===\s*$/im, '').trim();
+  }
+
+  hasEdits(content: string): boolean {
+    return hasEditBlocks(content);
   }
 
   backToQuiz(packId: string): void {
@@ -294,7 +336,14 @@ export class NoteCopilotComponent {
   ask(text: string): void {
     const content = text.trim();
     if (!content) return;
-    this.question = '';
+    this.question.set('');
+    const c = this.conceptPending();
+    if (c) {
+      this.conceptPending.set(null);
+      const request = buildConceptProposalRequest(c.question, c.selected, c.tutor, c.answerHidden);
+      void this.send(`${request}\n\n=== WHAT THE STUDENT ASKS ===\n${content}`, content);
+      return;
+    }
     void this.send(content);
   }
 
@@ -302,7 +351,7 @@ export class NoteCopilotComponent {
     const e = event as KeyboardEvent;
     if (e.shiftKey) return;
     e.preventDefault();
-    this.ask(this.question);
+    this.ask(this.question());
   }
 
   stop(): void {
@@ -335,6 +384,7 @@ export class NoteCopilotComponent {
     this.streaming.set(true);
     this.draft.set('');
     let reply = '';
+    let stopReason = '';
     try {
       for await (const chunk of this.bedrock.streamNoteCopilot(
         this.title(),
@@ -344,6 +394,8 @@ export class NoteCopilotComponent {
         this.settings.defaultModel(),
         this.controller.signal,
         this.settings.outputLanguage(),
+        (reason) => (stopReason = reason),
+        this.proposalPending(),
       )) {
         reply += chunk;
         this.draft.set(reply);
@@ -357,15 +409,36 @@ export class NoteCopilotComponent {
       this.streaming.set(false);
       this.draft.set('');
       this.controller = null;
-      if (reply.trim() && apply) {
-        // Only now does the note change, and Undo brings the previous text back.
-        this.undoMarkdown.set(before);
-        this.replace.emit(extractUpdatedNote(reply));
-        this.messages.update((list) => [...list, { role: 'assistant', content: reply.trim(), label: this.i18n.t('notes.conceptApplied'), applied: true }]);
-      } else if (reply.trim()) this.messages.update((list) => [...list, { role: 'assistant', content: reply.trim() }]);
+      const truncated = stopReason === 'max_tokens';
+      // Any reply with edit blocks is a change to review, whether asked for with a button or in the student's own words.
+      if (reply.trim() && (apply || hasEditBlocks(reply))) this.applyEdits(before, reply.trim(), truncated);
+      else if (reply.trim()) this.messages.update((list) => [...list, { role: 'assistant', content: reply.trim(), truncated }]);
       else this.messages.update((list) => list.slice(0, -1));
       this.scroll();
     }
+  }
+
+  /** Applies the reply's edits to the note, or explains why nothing changed.
+   * The note is never touched by a reply that was cut off, has no complete
+   * edit, or names only sections the note does not have. */
+  private applyEdits(before: string, reply: string, truncated: boolean): void {
+    const edits = truncated ? [] : parseNoteEdits(reply);
+    const result = edits.length ? applyNoteEdits(before, edits) : null;
+    if (!result || result.applied === 0) {
+      const reason = truncated
+        ? this.i18n.t('notes.applyCutOff')
+        : edits.length
+          ? this.i18n.t('notes.applySectionNotFound', { sections: result!.missing.join(', ') })
+          : this.i18n.t('notes.applyNoEdits');
+      this.error.set(reason);
+      this.messages.update((list) => [...list, { role: 'assistant', content: reply, truncated }]);
+      return;
+    }
+    this.propose.emit({ before, after: result.markdown });
+    const label = result.missing.length
+      ? this.i18n.t('notes.changeProposedPartly', { sections: result.missing.join(', ') })
+      : this.i18n.t('notes.changeProposed');
+    this.messages.update((list) => [...list, { role: 'assistant', content: reply, label, applied: true }]);
   }
 
   private scroll(): void {

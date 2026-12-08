@@ -2,11 +2,14 @@ import { IconComponent } from '../../shared/components/icon.component';
 import { ActivatedRoute } from '@angular/router';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { MatDialog } from '@angular/material/dialog';
 import { MAX_IN_PROGRESS_ATTEMPTS, QuizAttempt } from '../../core/models/quiz-attempt.model';
 import { QuizMode, QuizScope } from '../../core/models/quiz.model';
 import { PacksService } from '../../core/services/packs.service';
 import { BanksService } from '../../core/services/banks.service';
+import { bankLabel } from '../../core/models/bank.model';
 import { BankPickerComponent, everyBankSelected } from '../../shared/components/bank-picker.component';
+import { ConfirmMathDialogComponent } from '../../shared/components/confirm-math-dialog.component';
 import { ProfileService } from '../../core/services/profile.service';
 import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
 import { formatClock, QuizService } from '../../core/services/quiz.service';
@@ -35,6 +38,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
             <div class="resume-row">
               <div class="resume-meta">
                 <span class="resume-exam">{{ attempt.examName }}</span>
+                <span class="resume-sub resume-banks">{{ banksOf(attempt) }}</span>
                 <span class="resume-sub">
                   {{ attempt.mode === 'instant' ? i18n.t('quizSetup.instantFeedback') : i18n.t('quizSetup.examSimulation') }}
                   · {{ i18n.t('quizSetup.answeredOf', { answered: answeredCount(attempt), total: attempt.answers.length }) }}
@@ -242,6 +246,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .resume-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
       .resume-exam { font-weight: 600; font-size: var(--font-size-base); color: var(--text-primary); }
       .resume-sub { font-size: var(--font-size-xs); color: var(--text-muted); }
+      .resume-banks { color: var(--text-secondary); font-weight: 600; }
       .resume-actions { display: flex; gap: var(--space-sm); flex-shrink: 0; }
 
       .conflict-banner {
@@ -258,6 +263,7 @@ export class QuizSetupComponent {
   private readonly packs = inject(PacksService);
   private readonly settings = inject(SettingsService);
   private readonly attemptsService = inject(QuizAttemptsService);
+  private readonly dialog = inject(MatDialog);
   protected readonly i18n = inject(I18nService);
 
   protected readonly banks = inject(BanksService);
@@ -372,6 +378,20 @@ export class QuizSetupComponent {
     return attempt.answers.filter((a) => a.selected.length > 0).length;
   }
 
+  /** Which banks the session draws from, so two open sessions of the same
+   * certification can be told apart. Older attempts without bankIds, and
+   * sessions over every bank, read "All banks". */
+  banksOf(attempt: QuizAttempt): string {
+    const ids = attempt.bankIds?.length ? attempt.bankIds : (attempt.settings?.bankIds ?? []);
+    if (ids.length === 0) return this.i18n.t('quizSetup.resumeAllBanks');
+    return ids
+      .map((id) => {
+        const bank = this.banks.getById(id);
+        return bank ? bankLabel(bank, this.i18n.t('banks.untitled')) : this.i18n.t('quizSetup.resumeDeletedBank');
+      })
+      .join(', ');
+  }
+
   formatStartedAt(startedAt: number): string {
     const locale = QuizSetupComponent.DATE_LOCALES[this.i18n.lang()] ?? 'en-US';
     return new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(startedAt);
@@ -381,8 +401,26 @@ export class QuizSetupComponent {
     this.quiz.resume(attempt);
   }
 
-  async onDiscard(attempt: QuizAttempt): Promise<void> {
-    await this.attemptsService.discard(attempt);
+  /** Discarding is permanent and the button sits next to "Resume", so a plain
+   * click is not enough: the dialog asks for a small sum (a lost mock exam has
+   * no way back short of restoring a backup). */
+  onDiscard(attempt: QuizAttempt): void {
+    const dialogRef = this.dialog.open(ConfirmMathDialogComponent, {
+      width: '420px',
+      data: {
+        title: this.i18n.t('quizSetup.discardTitle'),
+        message: this.i18n.t('quizSetup.discardBody', {
+          name: attempt.examName,
+          answered: this.answeredCount(attempt),
+          total: attempt.answers.length,
+        }),
+        confirmLabel: this.i18n.t('quizSetup.discard'),
+      },
+    });
+    dialogRef.afterClosed().subscribe((result) => {
+      if (result !== 'confirm') return;
+      void this.attemptsService.discard(attempt);
+    });
   }
 
   onStart(): void {

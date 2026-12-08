@@ -214,7 +214,8 @@ or `Readme.md`, in every folder.
 no deletion. Changes reach `main` only through a pull request, merged with
 squash, so each PR lands as a single commit.
 
-- **One branch per change**, created from an up-to-date `main` and named
+- **One branch per change**, created from an up-to-date `main` (or stacked on the unmerged branch
+  it depends on, see `.kiro/steering/git-branches.md`) and named
   after the commit type: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`,
   `refactor/<topic>`, `chore/<topic>`, `test/<topic>` (kebab-case, short).
   Never commit on `main`.

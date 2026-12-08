@@ -1,6 +1,6 @@
 import { IconComponent } from '../../shared/components/icon.component';
 import { RouterLink } from '@angular/router';
-import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { NAV_ITEMS, NavTabId } from '../../core/models/nav-item.model';
 import { MAX_QUIZ_TOOLBAR_ROWS, QuizToolId } from '../../core/models/quiz-tool.model';
@@ -12,6 +12,7 @@ import { ModelsService } from '../../core/services/models.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { StorageService } from '../../core/services/storage.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { BUILD_TIME_ISO, formatBuildTime } from '../../core/build-info';
 
 @Component({
   selector: 'app-settings',
@@ -22,7 +23,6 @@ import { I18nService } from '../../core/i18n/i18n.service';
     <div class="drawer">
       <header class="drawer-header">
         <h2>{{ i18n.t('settings.title') }}</h2>
-        <button type="button" class="ui-btn ui-btn-sm" (click)="closed.emit()"><app-icon name="arrow-left" /> {{ i18n.t('common.back') }}</button>
       </header>
 
       <div class="drawer-body">
@@ -291,6 +291,18 @@ import { I18nService } from '../../core/i18n/i18n.service';
             ><span class="thumb"></span></button>
             <span>{{ i18n.t('settings.useAccommodationByDefault') }}</span>
           </label>
+          <label class="switch-row">
+            <button
+              type="button"
+              class="ui-switch"
+              [class.on]="verdictFlash()"
+              (click)="settings.setQuizVerdictFlash(!verdictFlash())"
+              role="switch"
+              [attr.aria-checked]="verdictFlash()"
+              [attr.aria-label]="i18n.t('settings.verdictFlash')"
+            ><span class="thumb"></span></button>
+            <span>{{ i18n.t('settings.verdictFlash') }}</span>
+          </label>
         </section>
 
         <section class="block">
@@ -469,6 +481,14 @@ import { I18nService } from '../../core/i18n/i18n.service';
           <p class="helper">{{ i18n.t('settings.quizToolbarRowsHelp') }}</p>
         </section>
 
+        <section class="block">
+          <header class="section-header">
+            <h3>{{ i18n.t('settings.appVersion') }}</h3>
+            <p class="helper">{{ i18n.t('settings.appVersionHelp') }}</p>
+          </header>
+          <p class="build-time">{{ buildTime() }}</p>
+        </section>
+
       </div>
 
     </div>
@@ -485,6 +505,10 @@ import { I18nService } from '../../core/i18n/i18n.service';
         color: var(--text-primary);
         border: 1px solid var(--bg-border);
         border-radius: var(--radius-lg);
+      }
+      .build-time {
+        font-family: var(--font-mono);
+        font-size: var(--font-size-sm);
       }
       .password summary {
         cursor: pointer;
@@ -635,11 +659,19 @@ import { I18nService } from '../../core/i18n/i18n.service';
   ],
 })
 export class SettingsComponent {
-  private readonly settings = inject(SettingsService);
+  protected readonly settings = inject(SettingsService);
   private readonly modelsService = inject(ModelsService);
   private readonly storage = inject(StorageService);
   protected readonly auth = inject(AuthService);
   protected readonly i18n = inject(I18nService);
+  protected readonly verdictFlash = this.settings.quizVerdictFlash;
+
+  /** Compile time of the running bundle, to spot a stale cached copy on a phone. */
+  protected readonly buildTime = computed(() =>
+    BUILD_TIME_ISO
+      ? formatBuildTime(BUILD_TIME_ISO)
+      : this.i18n.t('settings.appVersionDev'),
+  );
 
   protected readonly currentUserEmail = this.auth.currentUserEmail;
 
@@ -669,7 +701,6 @@ export class SettingsComponent {
     return Math.max(1, Math.min(MAX_QUIZ_TOOLBAR_ROWS, visible));
   });
 
-  readonly closed = output<void>();
 
   protected readonly headerActions = this.settings.headerActions;
   protected readonly availableHeaderActions = computed(() => {

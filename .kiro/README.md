@@ -13,11 +13,13 @@ This folder contains the local [Kiro CLI](https://kiro.dev) configuration. These
 │   └── mcp.json                 ← project MCP servers
 └── steering/                    ← persistent RULES loaded into context every turn
     ├── workflow.md              ← how work should be done (verification, secrets, git, commits, docs index)
+    ├── git-branches.md          ← branch hygiene: pick the base on purpose, never deploy a tree missing live work
     ├── product.md               ← product context and independence rules that drive decisions
     ├── tech.md                  ← stack defaults (versions, runtimes, packaging)
     ├── terraform.md             ← Terraform conventions
     ├── structure.md             ← where things live
     ├── ui-icons.md              ← icons and visual symbols (no emojis)
+    ├── ui-consistency.md        ← reuse existing controls and patterns before creating new UI
     ├── frontend.md              ← Angular conventions, design tokens, i18n, sync
     └── design-system.md         ← design-system mirror rules
 ```
@@ -40,9 +42,9 @@ The same rules exist for Claude Code in the root `CLAUDE.md`. The two are kept e
 |---|---|
 | `prompt` | Agent identity and working style. Kept deliberately thin, since conventions live in steering rather than being duplicated here |
 | `tools` | Available tools (read/write files, run commands, AWS access, MCP tools) |
-| `toolsSettings` | Per-tool settings; read-only AWS and shell operations are auto-approved |
+| `toolsSettings` | Per-tool settings; read-only AWS and shell operations are auto-approved, plus the same command allowlist as `.claude/settings.json` (`terraform version/fmt/validate/plan/init`, `npm start/test/run`, `git status/diff/log/show`). `terraform apply` is deliberately not on it |
 | `resources` | Files always loaded into context: the steering rules |
-| `hooks` | `agentSpawn` runs `terraform version` and `node --version` to confirm both toolchains are present |
+| `hooks` | `agentSpawn` prints one line with the Terraform and Node versions (the same command and 15 s timeout as Claude Code's `SessionStart` hook) to confirm both toolchains are present |
 
 Note: custom agents do not load steering automatically, which is why `resources` declares `file://.kiro/steering/**/*.md` explicitly.
 
@@ -68,6 +70,8 @@ Note: custom agents do not load steering automatically, which is why `resources`
 ```bash
 kiro-cli chat --agent local-agent
 ```
+
+Run it from the repository root. Steering and the agent's `resources` are resolved relative to the directory where Kiro starts; started from `frontend/`, or with another agent, the project rules are silently absent. The `agentSpawn` hook prints a warning when `.kiro/steering` is not found.
 
 Kiro will detect the local agent, load the MCP servers, load the steering rules into context, and run the version hooks.
 

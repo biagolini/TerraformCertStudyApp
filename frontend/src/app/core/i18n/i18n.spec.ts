@@ -19,11 +19,16 @@ describe('i18n dictionaries', () => {
       ...['foundational', 'associate', 'professional', 'specialty'].map((l) => `level.${l}`),
       ...['backlog', 'in-progress', 'earned'].map((t) => `track.${t}`),
       ...['edit', 'split'].map((m) => `notes.mode_${m}`),
+      ...['preview', 'markdown'].map((v) => `notes.review_${v}`),
       ...['site', 'light', 'dark', 'sepia'].map((t) => `notes.textTheme_${t}`),
       ...['beginner', 'intermediate', 'advanced', 'lead'].map((e) => `profile.exp_${e}`),
       ...['all', 'answered', 'unanswered', 'flagged'].map((f) => `quizRunner.filter_${f}`),
       ...['polish', 'summary', 'flashcards', 'quiz', 'explain', 'outline'].map((a) => `copilot.${a}`),
       ...['banks', 'quiz', 'performance', 'notes', 'transcripts', 'chat', 'export'].map((n) => `nav.${n}`),
+      ...['updatedAt', 'createdAt', 'title', 'wordCount'].map((f) => `notes.sort_${f}`),
+      ...['cards', 'table'].map((v) => `notes.view_${v}`),
+      ...['correct', 'partial', 'incorrect'].map((v) => `quizRunner.verdict_${v}`),
+      ...['date', 'alpha', 'count'].flatMap((k) => ['asc', 'desc'].map((d) => `notes.sortDir_${k}_${d}`)),
     ];
     expect(dynamic.filter((k) => !(k in EN))).toEqual([]);
   });
