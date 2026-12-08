@@ -209,7 +209,7 @@ Deployment is part of the Terraform run. `frontend_deploy.tf` gates it behind `f
 `deploy_frontend.sh` does three things:
 
 1. Generates `src/environments/environment.ts` from Terraform outputs passed as env vars (API stage URL, Cognito user pool id, client id, Cognito domain, frontend domain).
-2. Runs `npm install --legacy-peer-deps` and `npx ng build --configuration=production --base-href="/"`.
+2. Runs `npm install --legacy-peer-deps` and `npx ng build --configuration=production --base-href="/"`, passing the current UTC instant as `--define CERT_STUDY_BUILD_TIME=...`. The value is a compile-time constant (`core/config/build-info.ts`, empty default in `angular.json` so `ng serve` and the tests compile) and Settings shows it in the viewer's time zone, so a stale copy served from a browser or CloudFront cache reports its own build time instead of the latest deploy's.
 3. Syncs `dist/` to the S3 bucket with `--delete`, giving hashed assets a one-year immutable `Cache-Control`, then uploads `index.html` separately with `no-cache, no-store, must-revalidate` so a new release is picked up immediately.
 
 In short: `terraform apply` provisions infrastructure and, with `frontend_deploy_enabled = true`, rebuilds the SPA, replaces the S3 contents, and invalidates the CDN cache in the same run.
