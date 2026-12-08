@@ -13,6 +13,7 @@ This folder contains the local [Kiro CLI](https://kiro.dev) configuration. These
 │   └── mcp.json                 ← project MCP servers
 └── steering/                    ← persistent RULES loaded into context every turn
     ├── workflow.md              ← how work should be done (verification, secrets, git, commits, docs index)
+    ├── git-branches.md          ← branch hygiene: pick the base on purpose, never deploy a tree missing live work
     ├── product.md               ← product context and independence rules that drive decisions
     ├── tech.md                  ← stack defaults (versions, runtimes, packaging)
     ├── terraform.md             ← Terraform conventions
