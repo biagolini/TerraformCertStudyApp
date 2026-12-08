@@ -30,7 +30,19 @@ echo "  -> environment.ts generated"
 echo "[2/3] Building Angular app..."
 cd "$FRONTEND_DIR"
 npm install --silent --legacy-peer-deps
-npx ng build --configuration=production --base-href="/"
+
+# A build timestamp baked into the bundle, shown on the Settings screen. As a
+# compile-time constant it travels with the JavaScript, so a stale copy served
+# from a browser or CloudFront cache still reports when that copy was built:
+# the way to tell the version you just shipped from an old one a cache handed
+# back. UTC, ISO 8601; the app converts it to the viewer's time zone.
+BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "  -> build timestamp: $BUILD_TIME"
+
+# The value given to --define must be valid JavaScript source, so it is wrapped
+# in quotes to land in the bundle as a string literal, not an identifier.
+npx ng build --configuration=production --base-href="/" \
+  --define "CERT_STUDY_BUILD_TIME=\"$BUILD_TIME\""
 
 # --- Step 3: Sync to S3 with proper cache headers ---
 echo "[3/3] Syncing build to S3 bucket: $S3_BUCKET"

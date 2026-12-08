@@ -12,6 +12,7 @@ import { ModelsService } from '../../core/services/models.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { StorageService } from '../../core/services/storage.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { BUILD_TIME, formatBuildTime } from '../../core/config/build-info';
 
 @Component({
   selector: 'app-settings',
@@ -469,6 +470,14 @@ import { I18nService } from '../../core/i18n/i18n.service';
           <p class="helper">{{ i18n.t('settings.quizToolbarRowsHelp') }}</p>
         </section>
 
+        <section class="block">
+          <header class="section-header">
+            <h3>{{ i18n.t('settings.build') }}</h3>
+            <p class="helper">{{ i18n.t('settings.buildHelp') }}</p>
+          </header>
+          <p class="build-time">{{ buildTime || i18n.t('settings.buildDev') }}</p>
+        </section>
+
       </div>
 
     </div>
@@ -607,6 +616,11 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .fixed-action {
         padding-left: calc(24px + var(--space-sm));
       }
+      .build-time {
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-primary);
+      }
       .rows-row {
         display: flex;
         align-items: center;
@@ -642,6 +656,7 @@ export class SettingsComponent {
   protected readonly i18n = inject(I18nService);
 
   protected readonly currentUserEmail = this.auth.currentUserEmail;
+  protected readonly buildTime = formatBuildTime(BUILD_TIME);
 
   protected readonly theme = this.settings.theme;
   protected oldPassword = '';
