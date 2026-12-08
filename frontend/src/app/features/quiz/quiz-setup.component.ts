@@ -2,11 +2,13 @@ import { IconComponent } from '../../shared/components/icon.component';
 import { ActivatedRoute } from '@angular/router';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { MatDialog } from '@angular/material/dialog';
 import { MAX_IN_PROGRESS_ATTEMPTS, QuizAttempt } from '../../core/models/quiz-attempt.model';
 import { QuizMode, QuizScope } from '../../core/models/quiz.model';
 import { PacksService } from '../../core/services/packs.service';
 import { BanksService } from '../../core/services/banks.service';
 import { BankPickerComponent, everyBankSelected } from '../../shared/components/bank-picker.component';
+import { ConfirmMathDialogComponent } from '../../shared/components/confirm-math-dialog.component';
 import { ProfileService } from '../../core/services/profile.service';
 import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
 import { formatClock, QuizService } from '../../core/services/quiz.service';
@@ -258,6 +260,7 @@ export class QuizSetupComponent {
   private readonly packs = inject(PacksService);
   private readonly settings = inject(SettingsService);
   private readonly attemptsService = inject(QuizAttemptsService);
+  private readonly dialog = inject(MatDialog);
   protected readonly i18n = inject(I18nService);
 
   protected readonly banks = inject(BanksService);
@@ -381,8 +384,26 @@ export class QuizSetupComponent {
     this.quiz.resume(attempt);
   }
 
-  async onDiscard(attempt: QuizAttempt): Promise<void> {
-    await this.attemptsService.discard(attempt);
+  /** Discarding is permanent and the button sits next to "Resume", so a plain
+   * click is not enough: the dialog asks for a small sum (a lost mock exam has
+   * no way back short of restoring a backup). */
+  onDiscard(attempt: QuizAttempt): void {
+    const dialogRef = this.dialog.open(ConfirmMathDialogComponent, {
+      width: '420px',
+      data: {
+        title: this.i18n.t('quizSetup.discardTitle'),
+        message: this.i18n.t('quizSetup.discardBody', {
+          name: attempt.examName,
+          answered: this.answeredCount(attempt),
+          total: attempt.answers.length,
+        }),
+        confirmLabel: this.i18n.t('quizSetup.discard'),
+      },
+    });
+    dialogRef.afterClosed().subscribe((result) => {
+      if (result !== 'confirm') return;
+      void this.attemptsService.discard(attempt);
+    });
   }
 
   onStart(): void {
