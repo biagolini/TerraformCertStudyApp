@@ -4,7 +4,7 @@ inclusion: always
 
 # How to Work on This Project
 
-Rules for how I want work done here. These rules mirror the project's `CLAUDE.md` (used by Claude Code); if the two ever disagree, `CLAUDE.md` wins, and a rule changed in one should be changed in the other. Project documentation is NOT here: it lives in `docs/` (see the index below) and should be read on demand, not carried in context.
+Rules for how I want work done here. These rules mirror the project's `CLAUDE.md` (used by Claude Code); if the two ever disagree, `CLAUDE.md` wins, and a rule changed in one should be changed in the other. Keep both 100% in English. `CLAUDE.md` also inherits the shared conventions of the root `CLAUDE.md` in the parent folder, outside this repo (state bucket, account profiles, project layout); this project's files only cover what is specific to it. Project documentation is NOT here: it lives in `docs/` (see the index below) and should be read on demand, not carried in context.
 
 ## Expect Inconsistencies, and Report Them
 
@@ -52,7 +52,7 @@ Prompts under `backend/infrastructure/lambda/import_extract/` and the review pro
 
 `main` is protected by a GitHub ruleset: no direct pushes, no force pushes, no deletion. Changes reach `main` only through a pull request, merged with squash, so each PR lands as a single commit.
 
-- One branch per change, created from an up-to-date `main` and named after the commit type: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `refactor/<topic>`, `chore/<topic>`, `test/<topic>` (kebab-case, short). Never commit on `main`.
+- One branch per change, created from an up-to-date `main` (or stacked on the unmerged branch it depends on, see `git-branches.md`) and named after the commit type: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `refactor/<topic>`, `chore/<topic>`, `test/<topic>` (kebab-case, short). Never commit on `main`.
 - Commit locally as often as useful. Small checkpoint commits are fine (they make mistakes easy to undo); they are squashed when the PR is merged. Do not rewrite history that was already pushed.
 - Never push and never merge. Pushing is done by the user with their own credentials (hardware-key MFA). Do not push through the `gh` token, a credential helper, or any other route, and do not run `gh pr merge`.
 - Consolidating: when the user asks for it, make sure the branch is verified and the working tree clean, propose the PR title (it becomes the squashed commit on `main`, so it follows the commit-message rules below) and a short description, and ask the user to push the branch. Once it is on GitHub, open the PR with `gh pr create` if the user asks; the user reviews and merges it.

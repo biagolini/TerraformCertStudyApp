@@ -1,6 +1,11 @@
 import { IconComponent } from '../../shared/components/icon.component';
 import { TutorDialogComponent } from '../tutor/tutor-dialog.component';
-import { ChangeDetectionStrategy, Component, DestroyRef, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { SummaryNotePickerComponent } from '../notes/summary-note-picker.component';
+import { Router } from '@angular/router';
+import { NoteIntegrationService } from '../../core/services/note-integration.service';
+import { PacksService } from '../../core/services/packs.service';
+import { examPath } from '../../core/utils/routes.util';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { correctLetters, Question } from '../../core/models/question.model';
 import { AiDisclaimerComponent } from '../../shared/components/ai-disclaimer.component';
@@ -21,7 +26,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 @Component({
   selector: 'app-quiz-runner',
   standalone: true,
-  imports: [IconComponent, AiDisclaimerComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, FormsModule, TutorDialogComponent],
+  imports: [IconComponent, AiDisclaimerComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, FormsModule, TutorDialogComponent, SummaryNotePickerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (question(); as q) {
@@ -42,12 +47,12 @@ import { I18nService } from '../../core/i18n/i18n.service';
                 [attr.aria-label]="questionClockTitle(c)"
               >
                 <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                {{ clockLabel(c) }}
+                <span class="clock-time" [style.min-width.ch]="clockWidthCh()"><span class="clock-sign" [class.on]="c.overtime">+</span>{{ clockTime(c) }}</span>
               </button>
             } @else {
               <span class="clock-pill" [class.overtime]="c.overtime">
                 <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                {{ clockLabel(c) }}
+                <span class="clock-time" [style.min-width.ch]="clockWidthCh()"><span class="clock-sign" [class.on]="c.overtime">+</span>{{ clockTime(c) }}</span>
               </span>
             }
             <button
@@ -64,6 +69,15 @@ import { I18nService } from '../../core/i18n/i18n.service';
             </button>
           }
           @if (isInstant()) {
+            <button
+              type="button"
+              class="pause-btn"
+              [class.on]="navigatorOpen()"
+              (click)="appSettings.setQuizNavigatorOpen(!navigatorOpen())"
+              [attr.aria-pressed]="navigatorOpen()"
+              [attr.aria-label]="navigatorOpen() ? i18n.t('quizRunner.hideNavigator') : i18n.t('quizRunner.showNavigator')"
+              [title]="navigatorOpen() ? i18n.t('quizRunner.hideNavigator') : i18n.t('quizRunner.showNavigator')"
+            ><app-icon name="layout-grid" size="16" /></button>
             <span class="score-pill">{{ i18n.t('quizRunner.score', { percent: formatPercent(), correct: score().correct, answered: score().answered }) }}</span>
           }
         </header>
@@ -148,7 +162,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
                       type="button"
                       class="tool-btn"
                       [disabled]="answer().checked || answer().selected.length === 0"
-                      (click)="quiz.checkAnswer()"
+                      (click)="onCheckAnswer()"
                       [attr.aria-label]="i18n.t('quizRunner.checkAnswer')"
                     >
                       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 12.5l4.5 4.5L19 7"/></svg>
@@ -160,7 +174,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
                       type="button"
                       class="tool-btn"
                       [disabled]="isLast()"
-                      (click)="quiz.next()"
+                      (click)="goNext()"
                       [attr.aria-label]="i18n.t('quizRunner.nextQuestion')"
                     >
                       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 12h13m0 0l-5-5m5 5l-5 5"/></svg>
@@ -380,10 +394,10 @@ import { I18nService } from '../../core/i18n/i18n.service';
                     type="button"
                     class="ui-btn"
                     [disabled]="answer().selected.length === 0"
-                    (click)="quiz.checkAnswer()"
+                    (click)="onCheckAnswer()"
                   >{{ i18n.t('quizRunner.checkAnswer') }}</button>
                   @if (!isLast()) {
-                    <button type="button" class="ui-btn" (click)="quiz.next()">{{ i18n.t('importReview.next') }}</button>
+                    <button type="button" class="ui-btn" (click)="goNext()">{{ i18n.t('importReview.next') }}</button>
                   }
                 } @else {
                   <button type="button" class="ui-btn ui-btn-primary" (click)="onNextInstant()">
@@ -391,23 +405,29 @@ import { I18nService } from '../../core/i18n/i18n.service';
                   </button>
                 }
               } @else if (!isLast()) {
-                <button type="button" class="ui-btn" (click)="quiz.next()">{{ i18n.t('importReview.next') }}</button>
+                <button type="button" class="ui-btn" (click)="goNext()">{{ i18n.t('importReview.next') }}</button>
               }
               <button type="button" class="ui-btn" (click)="quiz.leave()" [title]="i18n.t('quizRunner.saveAndExitHint')">{{ i18n.t('quizRunner.saveAndExit') }}</button>
               <button type="button" class="ui-btn ui-btn-danger" (click)="requestFinish()">{{ i18n.t('quizRunner.endExam') }}</button>
             </div>
-            @if (isInstant()) {
-              <button
-                type="button"
-                class="ui-btn ui-btn-sm tutor-btn"
-                [disabled]="!answer().checked"
-                [title]="answer().checked ? i18n.t('tutor.askHint') : i18n.t('tutor.answerFirst')"
-                [attr.aria-pressed]="tutorOpen()"
-                (click)="tutorOpen.set(!tutorOpen())"
-              ><app-icon name="sparkles" /> {{ i18n.t('tutor.ask') }}</button>
-            }
+            <div class="assist-row">
+              @if (isInstant()) {
+                <button
+                  type="button"
+                  class="ui-btn ui-btn-sm"
+                  [disabled]="!answer().checked"
+                  [title]="answer().checked ? i18n.t('tutor.askHint') : i18n.t('tutor.answerFirst')"
+                  [attr.aria-pressed]="tutorOpen()"
+                  (click)="tutorOpen.set(!tutorOpen())"
+                ><app-icon name="sparkles" /> {{ i18n.t('tutor.ask') }}</button>
+              }
+              <button type="button" class="ui-btn ui-btn-sm" (click)="summaryPickerOpen.set(true)" [title]="i18n.t(instantChecked() ? 'tutor.toSummaryHint' : 'quizRunner.toSummaryHiddenHint')">
+                <app-icon name="file-text" size="14" /> {{ i18n.t('tutor.toSummary') }}
+              </button>
+            </div>
           </div>
 
+          @if (!isInstant() || navigatorOpen()) {
           <aside class="palette">
             <h4>{{ i18n.t('importReview.itemNavigator') }}</h4>
             <div class="palette-filters" role="group" [attr.aria-label]="i18n.t('quizRunner.navigatorFilter')">
@@ -460,6 +480,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
               <p class="palette-summary">{{ i18n.t('quizRunner.flaggedCount', { count: quiz.flaggedCount() }) }}</p>
             }
           </aside>
+          }
         </div>
         }
       </section>
@@ -510,6 +531,19 @@ import { I18nService } from '../../core/i18n/i18n.service';
         </div>
       </div>
     }
+    @if (verdictFlash(); as v) {
+      <!-- Quick verdict right after "Check answer"; the option colors and comments stay as the lasting feedback. -->
+      <div class="verdict-flash" [class.good]="v === 'correct'" [class.partial]="v === 'partial'" [class.bad]="v === 'incorrect'" aria-hidden="true" (animationend)="verdictFlash.set(null)">
+        <app-icon [name]="v === 'incorrect' ? 'x' : 'check'" size="56" />
+      </div>
+    }
+    <span class="ui-sr-only" aria-live="polite">{{ verdictAnnouncement() }}</span>
+    @if (timeUpFlash()) {
+      <div class="time-up-flash" aria-hidden="true" (animationend)="timeUpFlash.set(false)"></div>
+    }
+    @if (summaryPickerOpen()) {
+      <app-summary-note-picker (picked)="toSummary($event)" (closed)="summaryPickerOpen.set(false)" />
+    }
     @if (tutorOpen() && question(); as q) {
       <app-tutor-dialog [question]="q" [selected]="answer().selected" [locked]="!answer().checked" (closed)="tutorOpen.set(false)" />
     }
@@ -518,11 +552,24 @@ import { I18nService } from '../../core/i18n/i18n.service';
     `
       :host { display: block; }
       .runner { display: flex; flex-direction: column; gap: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: var(--space-lg); max-width: 960px; margin: 0 auto; }
-      .runner-header { display: flex; align-items: center; gap: var(--space-md); }
-      .bar { flex: 1; }
+      /* Wraps to a second row when the items do not fit (a phone in instant mode
+       * shows progress, clock, pause, navigator and score), instead of pushing
+       * the score off the screen. The bar keeps a minimum width, so it never
+       * shrinks to nothing on the first row. */
+      .runner-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-md); }
+      .bar { flex: 1 1 120px; }
+      .runner-header > * { flex-shrink: 0; }
+      .runner-header > .bar { flex-shrink: 1; }
+      .clock-pill svg { flex-shrink: 0; }
       .progress-text { font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
       .score-pill { font-size: var(--font-size-sm); font-weight: 600; color: var(--text-secondary); background: var(--bg-elevated); padding: 4px var(--space-md); border-radius: var(--radius-pill); white-space: nowrap; }
       .clock-pill { display: inline-flex; align-items: center; gap: 4px; font-size: var(--font-size-sm); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); background: var(--bg-elevated); padding: 4px var(--space-md); border-radius: var(--radius-pill); white-space: nowrap; }
+      /* The "+" of overtime keeps its slot (hidden) while counting down, and the
+       * digits keep the width of the full budget, so the pill does not widen
+       * when the clock turns to overtime and push the question layout around. */
+      .clock-time { display: inline-block; text-align: right; }
+      .clock-sign { visibility: hidden; }
+      .clock-sign.on { visibility: visible; }
       .clock-pill.overtime { color: #fff; background: var(--color-red); }
       .copy-row { display: flex; justify-content: flex-end; margin-top: var(--space-xs); }
       .clock-unavailable { display: flex; align-items: center; gap: 6px; margin: calc(-1 * var(--space-sm)) 0 0; font-size: var(--font-size-xs); color: var(--text-muted); }
@@ -534,6 +581,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .time-spent.bad { color: var(--color-red); background: rgba(214, 48, 49, 0.14); }
       .pause-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 1px solid var(--bg-border); background: var(--bg-input); color: var(--text-secondary); cursor: pointer; flex-shrink: 0; }
       .pause-btn:hover { border-color: var(--color-purple); color: var(--color-purple); }
+      .pause-btn.on { border-color: var(--color-purple); color: var(--color-purple); }
 
       .paused-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-md); padding: var(--space-lg); border-radius: var(--radius-md); background: var(--bg-elevated); border: 1px solid var(--bg-border); }
       .paused-banner p { margin: 0; font-size: var(--font-size-sm); color: var(--text-primary); }
@@ -545,12 +593,18 @@ import { I18nService } from '../../core/i18n/i18n.service';
        * on a narrow phone screen, and frees up more vertical room for the
        * question itself. */
       .annotate-toolbar { display: flex; flex-direction: column; gap: var(--space-xs); }
+      /* Always sticky, so the browser pins it the moment its top edge reaches the
+       * header and releases it when scrolling back up. Turning sticky on only
+       * after a sentinel left the viewport let the first row slide under the
+       * header first, then jump into place. Padding and background are constant
+       * so pinning does not shift anything; .stuck only adds the shadow. */
+      .annotate-toolbar { position: sticky; top: var(--header-height); z-index: 9; background: var(--bg-surface); padding: var(--space-sm) 0; }
       .toolbar-row { display: flex; gap: var(--space-xs); }
       /* top matches --header-height, not 0 — the page's own .app-header is
        * ALSO position:sticky/top:0/z-index:10 (app.component.scss), so
        * sticking to 0 here landed the toolbar underneath/behind the header
        * at the same offset instead of just below it. */
-      .annotate-toolbar.stuck { position: sticky; top: var(--header-height); z-index: 9; background: var(--bg-surface); box-shadow: var(--shadow-sm); padding: var(--space-sm) 0; }
+      .annotate-toolbar.stuck { box-shadow: var(--shadow-sm); }
       .tool-btn {
         flex: 1 1 0;
         min-width: 0;
@@ -618,7 +672,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .star-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; background: none; color: var(--text-faint); flex-shrink: 0; }
       .star-btn:hover { color: var(--color-amber); }
       .star-btn.active { color: var(--color-amber); }
-      .q-stem { font-size: var(--font-size-base); line-height: 1.55; color: var(--text-primary); margin: 0 0 var(--space-lg); }
+      .q-stem { font-size: var(--font-size-base); line-height: 1.55; color: var(--text-primary); margin: 0 0 var(--space-lg); overflow-wrap: anywhere; }
       .multi-hint { font-size: var(--font-size-xs); color: var(--text-muted); margin: 0 0 var(--space-sm); }
 
       .option-card {
@@ -642,11 +696,11 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .your-answer { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 var(--space-xs); padding: 2px var(--space-sm); border-radius: var(--radius-pill); font-size: var(--font-size-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
       .your-answer.ok { color: var(--color-green); background: rgba(0, 184, 148, 0.14); }
       .your-answer.bad { color: var(--color-red); background: rgba(214, 48, 49, 0.14); }
-      .option-text { display: block; font-size: var(--font-size-base); color: var(--text-primary); line-height: 1.5; }
-      .option-comment { margin: var(--space-sm) 0 0; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-sm); background: var(--bg-elevated); border-left: 2px solid var(--bg-border); font-size: var(--font-size-sm); color: var(--text-muted); line-height: 1.5; }
+      .option-text { display: block; font-size: var(--font-size-base); color: var(--text-primary); line-height: 1.5; overflow-wrap: anywhere; }
+      .option-comment { margin: var(--space-sm) 0 0; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-sm); background: var(--bg-elevated); border-left: 2px solid var(--bg-border); font-size: var(--font-size-sm); color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
       .option-comment-label { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; color: var(--text-faint); font-size: var(--font-size-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
       .option-status { flex-shrink: 0; margin-top: 3px; }
-      .general-comment { margin: var(--space-md) 0 0; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-sm); background: var(--bg-elevated); border-left: 2px solid var(--color-purple); font-size: var(--font-size-sm); color: var(--text-muted); line-height: 1.5; }
+      .general-comment { margin: var(--space-md) 0 0; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-sm); background: var(--bg-elevated); border-left: 2px solid var(--color-purple); font-size: var(--font-size-sm); color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
 
       .runner-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-lg); }
       .spacer { flex: 1; }
@@ -674,7 +728,63 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .palette-dot.overtime { box-shadow: inset 0 -3px 0 var(--color-amber); }
       .overtime-swatch { box-shadow: inset 0 -3px 0 var(--color-amber); }
       .palette-jump { width: 100%; margin-top: var(--space-sm); }
-      .tutor-btn { margin-top: var(--space-sm); align-self: flex-start; }
+      /* One-second red blink around the whole screen when the clock runs out,
+       * then nothing: the pill alone keeps showing the overtime. Never blocks taps. */
+      /* Centered badge for about 1.2 s: pops in, holds, fades. Never blocks taps. */
+      .verdict-flash {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 112px;
+        height: 112px;
+        border-radius: 50%;
+        pointer-events: none;
+        color: var(--inverse-fg);
+        box-shadow: var(--shadow-lg);
+        opacity: 0;
+        animation: verdict-pop 1.2s ease-out forwards;
+      }
+      .verdict-flash.good { background: var(--color-green); }
+      .verdict-flash.partial { background: var(--color-amber); }
+      .verdict-flash.bad { background: var(--color-red); }
+      @keyframes verdict-pop {
+        0% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); }
+        15% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+        25% { transform: translate(-50%, -50%) scale(1); }
+        75% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+        100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        @keyframes verdict-pop {
+          0%, 80% { opacity: 1; transform: translate(-50%, -50%); }
+          100% { opacity: 0; transform: translate(-50%, -50%); }
+        }
+      }
+      .time-up-flash {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        pointer-events: none;
+        box-shadow: inset 0 0 0 6px var(--color-red);
+        opacity: 0;
+        animation: time-up-blink 1s ease-in-out forwards;
+      }
+      @keyframes time-up-blink {
+        0%, 50%, 100% { opacity: 0; }
+        25%, 75% { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        /* No blinking: a steady border for the same second. */
+        @keyframes time-up-blink {
+          0%, 99% { opacity: 1; }
+          100% { opacity: 0; }
+        }
+      }
+      .assist-row { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-sm); }
       /* Room for the docked tutor panel (440px) on screens wide enough to show both. */
       @media (min-width: 1200px) {
         .runner.with-tutor { margin-right: 460px; }
@@ -714,8 +824,14 @@ export class QuizRunnerComponent {
   protected readonly quiz = inject(QuizService);
   private readonly questionsService = inject(QuestionsService);
   private readonly bedrock = inject(BedrockService);
-  private readonly appSettings = inject(SettingsService);
+  protected readonly appSettings = inject(SettingsService);
+  private readonly injector = inject(Injector);
+  /** Instant mode only: the navigator can be hidden, and the choice is saved in the user's settings. */
+  protected readonly navigatorOpen = this.appSettings.quizNavigatorOpen;
   private readonly viewport = inject(ViewportService);
+  private readonly notesBridge = inject(NoteIntegrationService);
+  private readonly packs = inject(PacksService);
+  private readonly router = inject(Router);
   protected readonly i18n = inject(I18nService);
 
   protected readonly question = this.quiz.currentQuestion;
@@ -742,6 +858,14 @@ export class QuizRunnerComponent {
   protected readonly instantChecked = computed(() => this.isInstant() && this.answer().checked);
   protected readonly finishConfirm = signal(false);
   protected readonly tutorOpen = signal(false);
+  protected readonly summaryPickerOpen = signal(false);
+  /** Shows the one-second red border when the clock crosses zero (see the effect in the constructor). */
+  protected readonly timeUpFlash = signal(false);
+  /** Verdict badge shown for a moment after "Check answer". Partial credit gets its own amber state. */
+  protected readonly verdictFlash = signal<'correct' | 'partial' | 'incorrect' | null>(null);
+  protected readonly verdictAnnouncement = signal('');
+  private verdictTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastClock: { key: string; overtime: boolean } | null = null;
   protected readonly navFilters = ['all', 'answered', 'unanswered', 'flagged'] as const;
   protected readonly navFilter = signal<'all' | 'answered' | 'unanswered' | 'flagged'>('all');
   protected readonly perQuestionBudget = computed(() => {
@@ -865,6 +989,26 @@ export class QuizRunnerComponent {
 
   constructor() {
     const destroyRef = inject(DestroyRef);
+    destroyRef.onDestroy(() => {
+      if (this.verdictTimer) clearTimeout(this.verdictTimer);
+    });
+
+    // Blink once when the clock crosses zero while it is being watched: the
+    // question's own clock in instant mode, the exam clock otherwise. Opening a
+    // question already in overtime, or resuming one, does not blink again.
+    effect(() => {
+      const c = this.clock();
+      const key = this.isInstant() ? (this.question()?.id ?? '') : 'exam';
+      const prev = this.lastClock;
+      this.lastClock = c ? { key, overtime: c.overtime } : null;
+      if (c?.overtime && prev && prev.key === key && !prev.overtime && !this.quiz.paused()) {
+        untracked(() => {
+          this.timeUpFlash.set(true);
+          // animationend clears it too; this covers a tab that was hidden mid-animation.
+          setTimeout(() => this.timeUpFlash.set(false), 1200);
+        });
+      }
+    });
     console.log(`[QuizRunner] loaded — build marker: ${QuizRunnerComponent.BUILD_MARKER}`);
 
     effect(() => {
@@ -891,9 +1035,15 @@ export class QuizRunnerComponent {
     afterNextRender(() => {
       const sentinel = this.toolbarSentinelRef()?.nativeElement;
       if (!sentinel) return;
-      const observer = new IntersectionObserver(([entry]) => this.toolbarStuck.set(!entry.isIntersecting), {
-        threshold: 0,
-      });
+      // The sentinel sits right above the toolbar. Shrinking the observed area by
+      // the header height makes "stuck" flip exactly when the toolbar reaches its
+      // pinned spot under the header, not after it would have left the screen.
+      // Only a sentinel above that line counts: below the viewport is not stuck.
+      const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-height')) || 56;
+      const observer = new IntersectionObserver(
+        ([entry]) => this.toolbarStuck.set(!entry.isIntersecting && entry.boundingClientRect.top < (entry.rootBounds?.top ?? header)),
+        { threshold: 0, rootMargin: `-${header}px 0px 0px 0px` },
+      );
       observer.observe(sentinel);
       destroyRef.onDestroy(() => observer.disconnect());
     });
@@ -904,10 +1054,17 @@ export class QuizRunnerComponent {
     () => !this.isInstant() && this.quiz.timeLimitReachedAt() !== null && !this.timeUpDismissed(),
   );
 
-  clockLabel(c: { remainingSeconds: number; overtime: boolean }): string {
-    // The "+" tells counting-up overtime apart from a countdown at a glance.
-    return (c.overtime ? '+' : '') + formatClock(Math.abs(c.remainingSeconds));
+  /** Time shown in the pill; the "+" in front (its own span) tells overtime apart from a countdown. */
+  clockTime(c: { remainingSeconds: number }): string {
+    return formatClock(Math.abs(c.remainingSeconds));
   }
+
+  /** Digits of the full budget (per question in instant mode, whole exam otherwise),
+   * the widest the countdown gets, so the pill keeps one width. */
+  protected readonly clockWidthCh = computed(() => {
+    const budget = this.isInstant() ? this.quiz.perQuestionSeconds() : this.quiz.totalSeconds();
+    return Math.max(4, formatClock(budget).length);
+  });
 
   protected readonly resetTimeConfirm = signal(false);
 
@@ -1285,12 +1442,67 @@ export class QuizRunnerComponent {
     this.copyResetTimer = setTimeout(() => this.copyState.set('idle'), 2000);
   }
 
+  /** Opens a summary note on this question at any point, not only after the
+   * tutor: pauses the exam and hands the question to that note's copilot.
+   * Until the answer is shown (unchecked, or any strict-mode question) the
+   * copilot gets the question without its answer key, so it cannot leak it. */
+  toSummary(noteId: string): void {
+    this.summaryPickerOpen.set(false);
+    const q = this.question();
+    if (!q) return;
+    const revealed = this.instantChecked();
+    const packId = this.packs.activePack().id;
+    this.notesBridge.request({
+      noteId,
+      packId,
+      question: q,
+      selected: revealed ? this.answer().selected : [],
+      tutor: revealed ? (this.quiz.tutorById()[q.id] ?? []) : [],
+      fromQuiz: true,
+      answerHidden: !revealed,
+    });
+    if (!this.quiz.paused()) this.quiz.pause();
+    this.tutorOpen.set(false);
+    void this.router.navigate(examPath(packId, 'notes', noteId));
+  }
+
   onNextInstant(): void {
     if (this.isLast()) {
       if (this.answeredCount() < this.progress().total) this.requestFinish();
       else this.quiz.finish();
     } else {
-      this.quiz.next();
+      this.goNext();
     }
+  }
+
+  onCheckAnswer(): void {
+    const wasChecked = this.answer().checked;
+    this.quiz.checkAnswer();
+    const a = this.answer();
+    if (wasChecked || !a.checked) return;
+    const verdict = a.correct ? 'correct' : a.score > 0 ? 'partial' : 'incorrect';
+    this.verdictAnnouncement.set(this.i18n.t(`quizRunner.verdict_${verdict}`));
+    // Turned off in Settings: the option colors alone give the feedback.
+    if (!this.appSettings.quizVerdictFlash()) return;
+    this.verdictFlash.set(null);
+    // Re-created on the next frame so a second check in a row replays the animation.
+    requestAnimationFrame(() => this.verdictFlash.set(verdict));
+    if (this.verdictTimer) clearTimeout(this.verdictTimer);
+    // animationend clears it too; this covers a tab hidden mid-animation.
+    this.verdictTimer = setTimeout(() => this.verdictFlash.set(null), 1500);
+  }
+
+  /** Next question from a button. When the page is scrolled far enough down
+   * that the toolbar floats, the new question would open mid-page, so the page
+   * scrolls back to where the question starts. Near the top it stays put. */
+  goNext(): void {
+    const scrolledDown = this.toolbarStuck();
+    this.quiz.next();
+    if (!scrolledDown) return;
+    // Scroll only after the next question has rendered, and without smooth
+    // behavior: scrolling while the old (longer) question was still on screen
+    // got cancelled or clamped when the page height changed under it (WebKit
+    // drops a smooth scroll on that layout change), so the page stayed down.
+    afterNextRender(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' }), { injector: this.injector });
   }
 }

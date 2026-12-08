@@ -7,6 +7,7 @@ import {
   HostListener,
   OnDestroy,
   OnInit,
+  afterNextRender,
   computed,
   inject,
   input,
@@ -23,6 +24,8 @@ import { NoteCopilotComponent } from './note-copilot.component';
 import { ConceptRequest, NoteIntegrationService } from '../../core/services/note-integration.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { noteOutline } from '../../core/utils/note-outline.util';
+import { diffLines } from '../../core/utils/line-diff.util';
+import { diffMarkdown } from '../../core/utils/markdown-diff.util';
 import { readingThemeClass } from '../../core/models/settings.model';
 import { NoteOutlineComponent } from './note-outline.component';
 import { NoteHistoryComponent } from './note-history.component';
@@ -46,15 +49,18 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
  * NoteHistoryComponent). AI copilot changes made while reading are saved at
  * once, as that is an explicit action too.
  */
+const NOTE_UPLOAD_MAX_BYTES = 1024 * 1024;
+
 @Component({
   selector: 'app-note-editor',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[style.--note-bar-height]': "barHeight() + 'px'" },
   imports: [IconComponent, FormsModule, MarkdownRendererComponent, NoteCopilotComponent, NoteOutlineComponent, NoteHistoryComponent, NoteThemePickerComponent, NoteExportMenuComponent],
   template: `
     <div class="editor-shell" [class.with-copilot]="copilotOpen()">
       <div class="editor-main">
-        <div class="topbar">
+        <div class="topbar" #topbar [class.stuck]="barStuck()">
           <button type="button" class="ui-btn ui-btn-sm" (click)="leave()"><app-icon name="arrow-left" /> {{ i18n.t('notes.backToNotes') }}</button>
           <span class="ui-faint stats">{{ i18n.t('notes.words', { n: words() }) }} · {{ i18n.t('notes.readTime', { n: readMinutes() }) }}</span>
           <span class="save-state" [class.error]="saveState() === 'error'" aria-live="polite">{{ saveLabel() }}</span>
@@ -71,9 +77,15 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
             <button type="button" class="ui-btn ui-btn-sm" [class.ui-btn-soft]="outlineOpen()" (click)="settings.setNoteOutlineOpen(!outlineOpen())" [attr.aria-pressed]="outlineOpen()"><app-icon name="list-ordered" /> {{ i18n.t('notes.outline') }}</button>
             <app-note-theme-picker />
             <app-note-export-menu [title]="title()" [markdown]="body()" />
+            <button type="button" class="ui-btn ui-btn-sm copy" [class.done]="copyState() === 'copied'" [disabled]="loading()" (click)="copyNote()" [title]="copyState() === 'failed' ? i18n.t('notes.copyFailed') : i18n.t('notes.copyNoteHint')">
+              <app-icon [name]="copyState() === 'copied' ? 'check' : 'copy'" /> {{ copyState() === 'copied' ? i18n.t('notes.copied') : i18n.t('notes.copy') }}
+            </button>
+            <span class="ui-sr-only" aria-live="polite">{{ copyState() === 'copied' ? i18n.t('notes.copied') : copyState() === 'failed' ? i18n.t('notes.copyFailed') : '' }}</span>
             <button type="button" class="ui-btn ui-btn-sm" (click)="historyOpen.set(true)"><app-icon name="clock" /> {{ i18n.t('notes.historyButton') }}</button>
             <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" [disabled]="loading()" (click)="startEdit()"><app-icon name="pencil" /> {{ i18n.t('notes.edit') }}</button>
           }
+          <button type="button" class="ui-btn ui-btn-sm" [disabled]="loading() || saveState() === 'saving'" (click)="mdInput.click()" [title]="i18n.t('notes.uploadMdHint')"><app-icon name="upload" /> {{ i18n.t('notes.uploadMd') }}</button>
+          <input #mdInput type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden (change)="onMarkdownFile($event)" />
           <button type="button" class="ui-btn ui-btn-sm ui-btn-soft" (click)="copilotOpen.set(!copilotOpen())" [attr.aria-pressed]="copilotOpen()"><app-icon name="sparkles" /> {{ i18n.t('notes.copilot') }}</button>
           <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" (click)="confirmDelete.set(true)" [attr.aria-label]="i18n.t('notes.deleteNote')"><app-icon name="trash" /></button>
         </div>
@@ -84,6 +96,14 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
             <button type="button" class="ui-btn ui-btn-sm" (click)="confirmLeave.set(false)">{{ i18n.t('notes.keepEditing') }}</button>
             <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" (click)="discardAndLeave()">{{ i18n.t('notes.discardChanges') }}</button>
             <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" (click)="saveAndLeave()">{{ i18n.t('common.save') }}</button>
+          </div>
+        }
+
+        @if (pendingUpload(); as up) {
+          <div class="confirm" role="alert">
+            <span>{{ i18n.t('notes.uploadDiscardsEdits', { file: up.fileName }) }}</span>
+            <button type="button" class="ui-btn ui-btn-sm" (click)="pendingUpload.set(null)">{{ i18n.t('common.cancel') }}</button>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" (click)="saveUpload(up.body, up.fileName)">{{ i18n.t('notes.uploadReplace') }}</button>
           </div>
         }
 
@@ -132,8 +152,66 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
           </div>
         }
 
+        @if (uploadedFile(); as file) {
+          <div class="approved-bar" role="status">
+            <app-icon name="check" size="14" />
+            <span>{{ i18n.t('notes.uploadSaved', { file }) }}</span>
+            <button type="button" class="ui-btn ui-btn-sm" (click)="historyOpen.set(true)"><app-icon name="clock" size="14" /> {{ i18n.t('notes.historyButton') }}</button>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost ui-btn-icon" (click)="uploadedFile.set(null)" [attr.aria-label]="i18n.t('common.close')"><app-icon name="x" size="14" /></button>
+          </div>
+        }
+
+        @if (lastApproved() !== null && !pendingChange()) {
+          <div class="approved-bar" role="status">
+            <app-icon name="check" size="14" />
+            <span>{{ i18n.t('notes.changeApproved') }}</span>
+            <button type="button" class="ui-btn ui-btn-sm" (click)="undoApproved()"><app-icon name="rotate-ccw" size="14" /> {{ i18n.t('notes.undoConcept') }}</button>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost ui-btn-icon" (click)="lastApproved.set(null)" [attr.aria-label]="i18n.t('common.close')"><app-icon name="x" size="14" /></button>
+          </div>
+        }
+
         @if (loading()) {
           <p class="ui-muted">{{ i18n.t('common.loading') }}</p>
+        } @else if (pendingChange(); as change) {
+          <section class="review ui-card" [attr.aria-label]="i18n.t('notes.reviewChange')">
+            <header class="review-head">
+              <div class="review-title">
+                <strong>{{ i18n.t('notes.reviewChange') }}</strong>
+                <span class="ui-faint">{{ i18n.t('notes.reviewCounts', { added: diffCounts().added, removed: diffCounts().removed }) }}</span>
+              </div>
+              <span class="spacer"></span>
+              <div class="ui-segmented" role="group" [attr.aria-label]="i18n.t('notes.viewMode')">
+                @for (v of reviewViews; track v) {
+                  <button type="button" [class.on]="reviewView() === v" (click)="setReviewView(v)" [attr.aria-pressed]="reviewView() === v">{{ i18n.t('notes.review_' + v) }}</button>
+                }
+              </div>
+              <button type="button" class="ui-btn ui-btn-sm" (click)="editChange()"><app-icon name="pencil" /> {{ i18n.t('notes.editChange') }}</button>
+              <button type="button" class="ui-btn ui-btn-sm" (click)="discardChange()">{{ i18n.t('notes.discardChange') }}</button>
+              <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" (click)="approveChange()"><app-icon name="check" /> {{ i18n.t('notes.approveChange') }}</button>
+            </header>
+            @if (reviewView() === 'preview') {
+              <article class="preview diff-preview" [class]="themeClass()" #diffBox>
+                @for (seg of diffSegments(); track $index) {
+                  <div class="seg" [class.add]="seg.kind === 'add'" [class.del]="seg.kind === 'del'" [attr.data-first-change]="$index === firstSegment() ? '' : null">
+                    @if (seg.kind !== 'same') {
+                      <span class="seg-tag">{{ seg.kind === 'add' ? i18n.t('notes.segAdded') : i18n.t('notes.segRemoved') }}</span>
+                    }
+                    <app-markdown-renderer [source]="seg.markdown" [document]="true" />
+                  </div>
+                }
+              </article>
+            } @else {
+              <div class="diff" #diffBox>
+                @for (line of diff(); track $index) {
+                  <div class="diff-line" [class.add]="line.kind === 'add'" [class.del]="line.kind === 'del'" [attr.data-first-change]="$index === firstChange() ? '' : null">
+                    <span class="sign" aria-hidden="true">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ' }}</span>
+                    <span class="ui-sr-only">{{ line.kind === 'add' ? i18n.t('notes.lineAdded') : line.kind === 'del' ? i18n.t('notes.lineRemoved') : '' }}</span>
+                    <span class="text">{{ line.text || ' ' }}</span>
+                  </div>
+                }
+              </div>
+            }
+          </section>
         } @else {
           @if (editing()) {
           <div class="panes" [class.split]="layout() === 'split'">
@@ -151,7 +229,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
                 spellcheck="true"
               ></textarea>
             @if (layout() === 'split') {
-              <article class="preview ui-card" [class]="themeClass()">
+              <article #splitPreview class="preview ui-card" [class]="themeClass()">
                 <app-markdown-renderer [source]="body()" [document]="true" />
               </article>
             }
@@ -183,12 +261,13 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
         <app-note-copilot
           [noteId]="note().id"
           [title]="title()"
-          [markdown]="body()"
+          [markdown]="pendingChange()?.after ?? body()"
           [concept]="concept()"
+          [proposalPending]="pendingChange() !== null"
           (insert)="insertAtCursor($event)"
           (append)="append($event)"
           (replace)="replaceAll($event)"
-          (restore)="applyBody($event)"
+          (propose)="proposeChange($event)"
           (closed)="copilotOpen.set(false)"
         />
       }
@@ -222,14 +301,34 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
         flex-direction: column;
         gap: var(--space-sm);
         min-width: 0;
+        /* Where the sticky topbar rests: under the app header and the workspace
+           tabs (one row of about 44px). Sitting 2px under the tabs, which paint
+           above it, hides any subpixel seam the content could show through. */
+        --note-bar-top: calc(var(--header-height) + 42px);
+        /* Bottom edge of the stuck topbar; the outline and the review header stick below it.
+           --note-bar-height is measured (the bar wraps to more rows on a phone). */
+        --note-bar-bottom: calc(var(--note-bar-top) + var(--note-bar-height, 48px));
       }
       .topbar {
+        /* Stays in reach while a long note scrolls, like the mock-exam toolbar:
+           on a phone the actions were otherwise a long scroll back up. */
+        position: sticky;
+        top: var(--note-bar-top);
+        z-index: 3;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         gap: var(--space-sm);
+        padding-top: var(--space-sm);
         padding-bottom: var(--space-sm);
         border-bottom: 1px solid var(--bg-border);
+        background: var(--bg-base);
+      }
+      .topbar.stuck {
+        box-shadow: var(--shadow-sm);
+      }
+      .copy.done {
+        color: var(--color-green);
       }
       .stats {
         font-family: var(--font-mono);
@@ -330,8 +429,19 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
         grid-template-columns: 1fr;
       }
       @media (min-width: 900px) {
+        /* Side by side, each pane scrolls on its own within the viewport: otherwise the
+           textarea stretches to the rendered preview's height and the page scroll is shared. */
         .panes.split {
           grid-template-columns: 1fr 1fr;
+          height: calc(100vh - var(--header-height) - 120px);
+          min-height: 420px;
+        }
+        .panes.split .body,
+        .panes.split .preview {
+          height: 100%;
+          min-height: 0;
+          overflow: auto;
+          resize: none;
         }
       }
       .body {
@@ -360,12 +470,12 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
         align-items: start;
       }
       .outline-slot {
-        /* Stays in view while the note scrolls, just under the header and tabs. */
+        /* Stays in view while the note scrolls, just under the sticky topbar. */
         position: sticky;
-        top: calc(var(--header-height) + 56px);
+        top: calc(var(--note-bar-bottom) + var(--space-sm));
         z-index: 2;
         display: flex;
-        max-height: calc(100dvh - var(--header-height) - 72px);
+        max-height: calc(100dvh - var(--note-bar-bottom) - 2 * var(--space-sm));
       }
       .outline-slot app-note-outline {
         display: flex;
@@ -387,6 +497,122 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
       .error {
         color: var(--color-red);
       }
+      .approved-bar {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        padding: var(--space-xs) var(--space-sm);
+        border-radius: var(--radius-md);
+        background: color-mix(in srgb, var(--color-green) 12%, transparent);
+        color: var(--text-primary);
+        font-size: var(--font-size-sm);
+      }
+      .approved-bar span {
+        flex: 1;
+      }
+      .review {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-sm);
+        padding: 0;
+        /* clip, not hidden: hidden makes this a scroll container and the sticky header would scroll away with it. */
+        overflow: clip;
+      }
+      .review-head {
+        position: sticky;
+        top: var(--note-bar-bottom);
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-sm);
+        padding: var(--space-sm) var(--space-md);
+        border-bottom: 1px solid var(--bg-border);
+        background: var(--bg-surface);
+      }
+      .review-head .review-title {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .diff {
+        padding: var(--space-sm) 0;
+        font-family: var(--font-mono);
+        font-size: var(--font-size-sm);
+        line-height: 1.6;
+      }
+      .diff-line {
+        display: flex;
+        gap: var(--space-sm);
+        padding: 0 var(--space-md);
+        white-space: pre-wrap;
+        word-break: break-word;
+        scroll-margin-top: calc(var(--header-height) + 140px);
+      }
+      .diff-line .sign {
+        flex: 0 0 1ch;
+        color: var(--text-faint);
+        user-select: none;
+      }
+      .diff-line .text {
+        flex: 1;
+        min-width: 0;
+      }
+      .diff-line.add {
+        background: color-mix(in srgb, var(--color-green) 16%, transparent);
+      }
+      .diff-line.add .sign {
+        color: var(--color-green);
+      }
+      .diff-line.del {
+        background: color-mix(in srgb, var(--color-red) 14%, transparent);
+        text-decoration: line-through;
+        text-decoration-color: color-mix(in srgb, var(--color-red) 60%, transparent);
+      }
+      .diff-line.del .sign {
+        color: var(--color-red);
+      }
+      .diff-preview {
+        border: 0;
+        border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+      }
+      .seg {
+        position: relative;
+        scroll-margin-top: calc(var(--header-height) + 140px);
+      }
+      .seg.add,
+      .seg.del {
+        margin: var(--space-sm) calc(-1 * var(--space-md));
+        padding: var(--space-lg) var(--space-md) var(--space-sm);
+        border-left: 4px solid;
+        border-radius: var(--radius-sm);
+      }
+      .seg.add {
+        border-color: var(--color-green);
+        background: color-mix(in srgb, var(--color-green) 14%, transparent);
+      }
+      .seg.del {
+        border-color: var(--color-red);
+        background: color-mix(in srgb, var(--color-red) 12%, transparent);
+        text-decoration: line-through;
+        text-decoration-color: color-mix(in srgb, var(--color-red) 70%, transparent);
+      }
+      .seg-tag {
+        position: absolute;
+        top: var(--space-xs);
+        left: var(--space-md);
+        font-size: var(--font-size-xs);
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        text-decoration: none;
+      }
+      .seg.add .seg-tag {
+        color: var(--color-green);
+      }
+      .seg.del .seg-tag {
+        color: var(--color-red);
+      }
     `,
   ],
 })
@@ -401,7 +627,19 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
   readonly deleted = output<void>();
 
   private readonly area = viewChild<ElementRef<HTMLTextAreaElement>>('area');
+  private readonly splitPreview = viewChild<ElementRef<HTMLElement>>('splitPreview');
   private readonly reader = viewChild<ElementRef<HTMLElement>>('reader');
+  private readonly topbar = viewChild.required<ElementRef<HTMLElement>>('topbar');
+  /** The topbar is pinned under the header (adds its shadow). */
+  readonly barStuck = signal(false);
+  /** Measured topbar height, so the outline and the review header stick just below it. */
+  readonly barHeight = signal(48);
+  readonly copyState = signal<'idle' | 'copied' | 'failed'>('idle');
+  /** An uploaded .md waiting for confirmation because it would drop unsaved edits. */
+  readonly pendingUpload = signal<{ fileName: string; body: string } | null>(null);
+  /** File name of the last upload, once the API confirmed it stored the new version. */
+  readonly uploadedFile = signal<string | null>(null);
+  private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   protected readonly layouts: EditLayout[] = ['edit', 'split'];
   readonly editing = signal(false);
@@ -431,6 +669,27 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
   /** Text theme class for the note body; none when it follows the site theme. */
   readonly themeClass = computed(() => readingThemeClass(this.settings.noteReadingTheme()));
   readonly outline = computed(() => noteOutline(this.body()));
+  /** A copilot change waiting for approval, and the text before the last approved one (for Undo). */
+  readonly pendingChange = signal<{ before: string; after: string } | null>(null);
+  readonly lastApproved = signal<string | null>(null);
+  readonly diff = computed(() => {
+    const change = this.pendingChange();
+    return change ? diffLines(change.before, change.after) : [];
+  });
+  readonly diffCounts = computed(() => ({
+    added: this.diff().filter((l) => l.kind === 'add').length,
+    removed: this.diff().filter((l) => l.kind === 'del').length,
+  }));
+  readonly firstChange = computed(() => this.diff().findIndex((l) => l.kind !== 'same'));
+  /** The same change as formatted text, so it reads like the note itself. */
+  readonly diffSegments = computed(() => {
+    const change = this.pendingChange();
+    return change ? diffMarkdown(change.before, change.after) : [];
+  });
+  readonly firstSegment = computed(() => this.diffSegments().findIndex((s) => s.kind !== 'same'));
+  protected readonly reviewViews = ['preview', 'markdown'] as const;
+  readonly reviewView = signal<'preview' | 'markdown'>('preview');
+  private readonly diffBox = viewChild<ElementRef<HTMLElement>>('diffBox');
   /** Heading the reader is scrolled to (index among all headings). */
   readonly activeHeading = signal<number | null>(null);
 
@@ -457,14 +716,39 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
       if (this.scrollFrame) return;
       this.scrollFrame = requestAnimationFrame(() => {
         this.scrollFrame = 0;
+        this.updateBarStuck();
         this.trackActiveHeading();
       });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
-    inject(DestroyRef).onDestroy(() => {
+    const destroyRef = inject(DestroyRef);
+    destroyRef.onDestroy(() => {
       window.removeEventListener('scroll', onScroll);
       if (this.scrollFrame) cancelAnimationFrame(this.scrollFrame);
+      if (this.copyResetTimer) clearTimeout(this.copyResetTimer);
     });
+    afterNextRender(() => {
+      const bar = this.topbar().nativeElement;
+      this.barHeight.set(bar.offsetHeight);
+      // The bar wraps to more rows on a narrow screen or when its labels change language.
+      if (typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => this.barHeight.set(bar.offsetHeight));
+      observer.observe(bar);
+      destroyRef.onDestroy(() => observer.disconnect());
+    });
+  }
+
+  /** Copies the note body as Markdown, the same text the Markdown export writes. */
+  async copyNote(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(this.body());
+      this.copyState.set('copied');
+    } catch {
+      // Clipboard API unavailable (insecure context or denied permission).
+      this.copyState.set('failed');
+    }
+    if (this.copyResetTimer) clearTimeout(this.copyResetTimer);
+    this.copyResetTimer = setTimeout(() => this.copyState.set('idle'), 2000);
   }
 
   async ngOnInit(): Promise<void> {
@@ -505,6 +789,7 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
 
   startEdit(): void {
     this.confirmLeave.set(false);
+    this.uploadedFile.set(null);
     this.saveState.set('idle');
     this.editing.set(true);
     requestAnimationFrame(() => this.area()?.nativeElement.focus());
@@ -522,6 +807,51 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     this.error.set(null);
     this.saveState.set('idle');
     this.editing.set(false);
+  }
+
+  /** Upload of a .md file: it becomes the note body as a new saved version
+   * (the previous one stays restorable in History). Unsaved edits are only
+   * dropped after the student confirms. */
+  async onMarkdownFile(event: Event): Promise<void> {
+    const inputEl = event.target as HTMLInputElement;
+    const file = inputEl.files?.[0];
+    inputEl.value = '';
+    if (!file) return;
+    this.error.set(null);
+    // Same cap the data API enforces on a note body (1 MB), checked here to fail fast.
+    if (file.size > NOTE_UPLOAD_MAX_BYTES) {
+      this.error.set(this.i18n.t('notes.uploadTooLarge'));
+      return;
+    }
+    if (!/\.(md|markdown|txt)$/i.test(file.name)) {
+      this.error.set(this.i18n.t('notes.uploadWrongType'));
+      return;
+    }
+    const body = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    if (this.dirty()) {
+      this.pendingUpload.set({ fileName: file.name, body });
+      return;
+    }
+    await this.saveUpload(body, file.name);
+  }
+
+  async saveUpload(body: string, fileName: string): Promise<void> {
+    this.pendingUpload.set(null);
+    this.uploadedFile.set(null);
+    this.pendingChange.set(null);
+    this.lastApproved.set(null);
+    const s = this.saved();
+    // A note still without a title takes the file name.
+    if (!s.title.trim()) this.title.set(fileName.replace(/\.(md|markdown|txt)$/i, '').trim());
+    else this.title.set(s.title);
+    this.tagsText.set(s.tags);
+    this.body.set(body);
+    // Saved: back to reading, with a confirmation (persist resolves only after the
+    // API stored the body). Failed: keep it as a draft in the editor so Save can retry;
+    // the error line says why.
+    const ok = await this.persist();
+    this.editing.set(!ok);
+    if (ok) this.uploadedFile.set(fileName);
   }
 
   onBody(value: string): void {
@@ -579,6 +909,96 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     this.applyBody(`${this.body().trimEnd()}\n\n${markdown.trim()}\n`);
   }
 
+  /** The copilot's targeted edit, shown as a diff of the whole note until approved or discarded. */
+  proposeChange(change: { before: string; after: string }): void {
+    this.lastApproved.set(null);
+    // A follow-up ("shorter", "in Portuguese") revises the pending proposal, since the copilot
+    // was given the note with it applied; the diff stays against the saved note.
+    const pending = this.pendingChange();
+    this.pendingChange.set(pending && change.before === pending.after ? { before: pending.before, after: change.after } : change);
+    this.scrollToFirstChange();
+  }
+
+  setReviewView(view: 'preview' | 'markdown'): void {
+    this.reviewView.set(view);
+    this.scrollToFirstChange();
+  }
+
+  private scrollToFirstChange(): void {
+    requestAnimationFrame(() =>
+      this.diffBox()?.nativeElement.querySelector('[data-first-change]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    );
+  }
+
+  approveChange(): void {
+    const change = this.pendingChange();
+    if (!change) return;
+    // Built against the text the copilot saw; if the note changed since, the diff is stale.
+    if (change.before !== this.body()) {
+      this.pendingChange.set(null);
+      this.error.set(this.i18n.t('notes.changeStale'));
+      return;
+    }
+    this.pendingChange.set(null);
+    this.lastApproved.set(change.before);
+    this.applyBody(change.after);
+  }
+
+  /** Opens the proposed text in the Markdown editor, beside the preview, at the
+   * first change. Nothing is saved until Save; Cancel goes back to the saved note. */
+  editChange(): void {
+    const change = this.pendingChange();
+    if (!change) return;
+    this.pendingChange.set(null);
+    if (change.before !== this.body()) {
+      this.error.set(this.i18n.t('notes.changeStale'));
+      return;
+    }
+    this.lastApproved.set(null);
+    this.body.set(change.after);
+    this.layout.set('split');
+    this.startEdit();
+    let at = 0;
+    while (at < change.before.length && change.before[at] === change.after[at]) at++;
+    requestAnimationFrame(() => this.revealOffset(at));
+  }
+
+  /** Puts the caret at `offset` and scrolls the Markdown and the preview there. */
+  private revealOffset(offset: number): void {
+    const area = this.area()?.nativeElement;
+    if (!area) return;
+    area.focus({ preventScroll: true });
+    area.setSelectionRange(offset, offset);
+    area.closest('.panes')?.scrollIntoView({ block: 'start' });
+    // A textarea does not scroll to its caret on its own: measure the text before
+    // the caret in an invisible copy with the same width and font.
+    const style = getComputedStyle(area);
+    const mirror = document.createElement('div');
+    for (const prop of ['fontFamily', 'fontSize', 'lineHeight', 'letterSpacing', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth', 'boxSizing'] as const) {
+      mirror.style[prop] = style[prop];
+    }
+    Object.assign(mirror.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', width: `${area.clientWidth}px` });
+    mirror.textContent = area.value.slice(0, offset);
+    document.body.appendChild(mirror);
+    const y = mirror.offsetHeight;
+    mirror.remove();
+    area.scrollTop = Math.max(0, y - area.clientHeight / 3);
+    const preview = this.splitPreview()?.nativeElement;
+    if (preview) preview.scrollTop = Math.max(0, (y / area.scrollHeight) * preview.scrollHeight - preview.clientHeight / 3);
+  }
+
+  discardChange(): void {
+    this.pendingChange.set(null);
+  }
+
+  /** Puts back the text from before the last approved change (saved as a new version while reading). */
+  undoApproved(): void {
+    const previous = this.lastApproved();
+    if (previous === null) return;
+    this.lastApproved.set(null);
+    this.applyBody(previous);
+  }
+
   replaceAll(markdown: string): void {
     this.applyBody(markdown.trim() + '\n');
   }
@@ -597,7 +1017,9 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
   scrollToHeading(index: number): void {
     const target = this.headingElements()[index];
     if (!target) return;
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // Land the heading below the sticky topbar, not under it.
+    const y = target.getBoundingClientRect().top + window.scrollY - this.stickyLine() - 12;
+    window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
     this.activeHeading.set(index);
   }
 
@@ -720,11 +1142,23 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     if (this.editing() || !this.outlineOpen()) return;
     const headings = this.headingElements();
     if (headings.length === 0) return;
-    const line = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header-height')) || 56) + 80;
+    const line = this.stickyLine() + 24;
     let active: number | null = null;
     headings.forEach((h, i) => {
       if (h.getBoundingClientRect().top <= line) active = i;
     });
     this.activeHeading.set(active ?? 0);
+  }
+
+  /** Viewport y of the stuck topbar's bottom edge: content above it is hidden. */
+  private stickyLine(): number {
+    const bar = this.topbar().nativeElement;
+    return (parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight;
+  }
+
+  private updateBarStuck(): void {
+    const bar = this.topbar().nativeElement;
+    const top = parseFloat(getComputedStyle(bar).top) || 0;
+    this.barStuck.set(bar.getBoundingClientRect().top <= top + 1);
   }
 }
