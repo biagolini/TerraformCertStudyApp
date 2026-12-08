@@ -68,6 +68,7 @@ export const ES: Record<string, string> = {
   'confirmDelete.bodyPrefix': '¿Estás seguro de que deseas eliminar',
   'confirmDelete.bodySuffix': '?',
   'confirmDelete.cannotUndo': 'Esta acción no se puede deshacer.',
+  'confirmMath.challenge': 'Para confirmar, escribe el resultado de {{a}} + {{b}}:',
 
   // Discard-changes dialog
   'discardChanges.title': '¿Descartar cambios sin guardar?',
@@ -599,6 +600,8 @@ export const ES: Record<string, string> = {
   'quizSetup.examSimulation': 'Simulación de examen',
   'quizSetup.answeredOf': '{{answered}}/{{total}} respondidas',
   'quizSetup.discard': 'Descartar',
+  'quizSetup.discardTitle': '¿Descartar esta sesión?',
+  'quizSetup.discardBody': 'Estás a punto de eliminar de forma permanente la sesión en curso "{{name}}" ({{answered}}/{{total}} respondidas).',
   'quizSetup.resume': 'Reanudar',
   'quizSetup.inProgressCount': 'En curso ({{count}}/{{max}})',
   'quizSetup.inProgressLimitReached': 'Ya tienes {{max}} simulacros en curso. Termina o descarta uno de ellos para iniciar uno nuevo.',

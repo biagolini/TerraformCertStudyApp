@@ -70,6 +70,7 @@ export const EN: Record<string, string> = {
   'confirmDelete.bodyPrefix': 'Are you sure you want to delete',
   'confirmDelete.bodySuffix': '?',
   'confirmDelete.cannotUndo': 'This action cannot be undone.',
+  'confirmMath.challenge': 'To confirm, type the result of {{a}} + {{b}}:',
 
   // Discard-changes dialog
   'discardChanges.title': 'Discard unsaved changes?',
@@ -601,6 +602,8 @@ export const EN: Record<string, string> = {
   'quizSetup.examSimulation': 'Exam simulation',
   'quizSetup.answeredOf': '{{answered}}/{{total}} answered',
   'quizSetup.discard': 'Discard',
+  'quizSetup.discardTitle': 'Discard this session?',
+  'quizSetup.discardBody': 'You are about to permanently delete the in-progress session "{{name}}" ({{answered}}/{{total}} answered).',
   'quizSetup.resume': 'Resume',
   'quizSetup.inProgressCount': 'In progress ({{count}}/{{max}})',
   'quizSetup.inProgressLimitReached': 'You already have {{max}} quizzes in progress. Finish or discard one of them to start a new quiz.',
