@@ -88,11 +88,11 @@ resource "aws_cognito_user_pool_client" "web" {
   generate_secret              = false
 
   # A study session can last a full day without a token-refresh round trip.
-  # Cognito caps access and ID tokens at 24 hours, so 8 hours is valid; the
+  # Cognito caps access and ID tokens at 24 hours, so 12 hours is valid; the
   # refresh token keeps its default 30 days and only has to be used once the
-  # 8-hour access/ID tokens expire.
-  access_token_validity  = 8
-  id_token_validity      = 8
+  # 12-hour access/ID tokens expire.
+  access_token_validity  = 12
+  id_token_validity      = 12
   refresh_token_validity = 30
 
   token_validity_units {
