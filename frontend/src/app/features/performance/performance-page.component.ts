@@ -5,10 +5,12 @@ import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
 import { QuizService, formatClock } from '../../core/services/quiz.service';
 import { PacksService } from '../../core/services/packs.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { BanksService } from '../../core/services/banks.service';
 import { DEFAULT_PASSING_SCORE_PERCENT } from '../../core/models/pack.model';
 import { QuizAttempt, attemptPassed } from '../../core/models/quiz-attempt.model';
 import { attemptBlankCount, attemptDurationSeconds, domainMastery, scoreChartPoints } from '../../core/utils/performance.util';
 import { examPath } from '../../core/utils/routes.util';
+import { attemptBankLabel } from '../../core/utils/attempt-bank-label.util';
 
 const CHART_W = 640;
 const CHART_H = 220;
@@ -117,6 +119,7 @@ const CHART_PAD = 28;
               <thead>
                 <tr>
                   <th scope="col">{{ i18n.t('performance.date') }}</th>
+                  <th scope="col">{{ i18n.t('performance.exam') }}</th>
                   <th scope="col">{{ i18n.t('performance.mode') }}</th>
                   <th scope="col">{{ i18n.t('quizResults.colScore') }}</th>
                   <th scope="col">{{ i18n.t('performance.verdict') }}</th>
@@ -129,6 +132,7 @@ const CHART_PAD = 28;
                 @for (a of filtered(); track a.id) {
                   <tr>
                     <td>{{ formatDate(a) }}</td>
+                    <td>{{ banksOf(a) }}</td>
                     <td>{{ a.mode === 'instant' ? i18n.t('quizSetup.instantFeedback') : i18n.t('quizSetup.examSimulation') }}</td>
                     <td class="mono">{{ a.scorePercent }}%</td>
                     <td><span class="ui-chip" [class.ui-chip-good]="isPassed(a)" [class.ui-chip-bad]="!isPassed(a)">{{ isPassed(a) ? i18n.t('quizResults.pass') : i18n.t('quizResults.fail') }}</span></td>
@@ -137,7 +141,7 @@ const CHART_PAD = 28;
                     <td><button type="button" class="ui-btn ui-btn-sm" (click)="open(a)">{{ i18n.t('performance.open') }}</button></td>
                   </tr>
                 } @empty {
-                  <tr><td colspan="7" class="ui-muted">{{ i18n.t('performance.noMatch') }}</td></tr>
+                  <tr><td colspan="8" class="ui-muted">{{ i18n.t('performance.noMatch') }}</td></tr>
                 }
               </tbody>
             </table>
@@ -291,6 +295,7 @@ export class PerformancePageComponent {
   private readonly quiz = inject(QuizService);
   private readonly packs = inject(PacksService);
   private readonly router = inject(Router);
+  private readonly banks = inject(BanksService);
   protected readonly i18n = inject(I18nService);
 
   readonly packId = input.required<string>();
@@ -348,6 +353,15 @@ export class PerformancePageComponent {
 
   isPassed(a: QuizAttempt): boolean {
     return attemptPassed(a, this.passMark());
+  }
+
+  /** Same author/version line the setup shows for a paused session. */
+  banksOf(a: QuizAttempt): string {
+    return attemptBankLabel(a, (id) => this.banks.getById(id), {
+      allBanks: this.i18n.t('quizSetup.resumeAllBanks'),
+      untitled: this.i18n.t('banks.untitled'),
+      deleted: this.i18n.t('quizSetup.resumeDeletedBank'),
+    });
   }
 
   blank(a: QuizAttempt): number {

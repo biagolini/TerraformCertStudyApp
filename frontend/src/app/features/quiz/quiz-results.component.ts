@@ -5,8 +5,11 @@ import { DomainBadgeComponent } from '../../shared/components/domain-badge.compo
 import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.component';
 import { Question } from '../../core/models/question.model';
 import { QuizAnswer } from '../../core/models/quiz.model';
+import { QuizAttempt } from '../../core/models/quiz-attempt.model';
 import { attemptScoreAtTimeLimit, formatClock, QuizService } from '../../core/services/quiz.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { BanksService } from '../../core/services/banks.service';
+import { attemptBankLabel } from '../../core/utils/attempt-bank-label.util';
 
 interface ReviewItem {
   question: Question;
@@ -31,6 +34,9 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
       <header class="card-header">
         <h2>{{ i18n.t('quizResults.title') }}</h2>
         <p class="subtitle">{{ summary() }}</p>
+        @if (quiz.lastAttempt(); as attempt) {
+          <p class="exam-source">{{ attempt.examName }} · {{ banksOf(attempt) }}</p>
+        }
       </header>
 
       <div class="score-hero">
@@ -219,6 +225,7 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
       .results-card { display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); max-width: 680px; margin: 0 auto; }
       .card-header h2 { font-size: var(--font-size-xl); margin-bottom: var(--space-xs); }
       .subtitle { color: var(--text-muted); font-size: var(--font-size-sm); }
+      .exam-source { color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
 
       .score-hero { display: flex; align-items: center; gap: var(--space-lg); }
       .score-ring { --pct: 0; width: 96px; height: 96px; border-radius: 50%; background: conic-gradient(var(--color-purple) calc(var(--pct) * 1%), var(--bg-border) 0); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
@@ -266,6 +273,16 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
 export class QuizResultsComponent {
   protected readonly quiz = inject(QuizService);
   protected readonly i18n = inject(I18nService);
+  private readonly banks = inject(BanksService);
+
+  /** Same author/version line the setup shows for a paused session. */
+  banksOf(attempt: QuizAttempt): string {
+    return attemptBankLabel(attempt, (id) => this.banks.getById(id), {
+      allBanks: this.i18n.t('quizSetup.resumeAllBanks'),
+      untitled: this.i18n.t('banks.untitled'),
+      deleted: this.i18n.t('quizSetup.resumeDeletedBank'),
+    });
+  }
 
   protected readonly score = this.quiz.score;
   protected readonly domainBreakdown = this.quiz.domainBreakdown;

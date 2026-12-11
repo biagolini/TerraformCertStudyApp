@@ -49,6 +49,9 @@ export class ExportService {
     pack: Pack,
     /** Extra Markdown appended to a question, keyed by question id (e.g. the user's own answer). */
     appendix?: ReadonlyMap<string, string>,
+    /** Practice exams the questions came from (author · version, date). Kept
+     * in the file itself so an export of merged attempts stays traceable. */
+    sourceInfo?: { label: string; lines: readonly string[] },
   ): string {
     const title = pack.name ? `${pack.name} Study Notes` : 'IT Certification Study Notes';
     const partLine = totalParts > 1 ? ` — Part ${partNum} of ${totalParts}` : '';
@@ -56,6 +59,10 @@ export class ExportService {
 
     if (pack.exportIntroQuestions?.trim()) {
       md += `\n\n${pack.exportIntroQuestions.trim()}`;
+    }
+
+    if (sourceInfo?.lines.length) {
+      md += `\n\n${sourceInfo.label}:\n${sourceInfo.lines.map((line) => `- ${line}`).join('\n')}`;
     }
 
     const domainMap = this.groupByDomain(batch);

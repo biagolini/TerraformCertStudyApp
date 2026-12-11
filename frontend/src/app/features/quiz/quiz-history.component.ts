@@ -4,6 +4,8 @@ import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
 import { QuizService } from '../../core/services/quiz.service';
 import { QuizAttempt } from '../../core/models/quiz-attempt.model';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { BanksService } from '../../core/services/banks.service';
+import { attemptBankLabel } from '../../core/utils/attempt-bank-label.util';
 
 @Component({
   selector: 'app-quiz-history',
@@ -29,6 +31,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
             <button type="button" class="attempt-header" (click)="openResults(attempt)">
               <div class="attempt-main">
                 <span class="attempt-exam">{{ attempt.examName }}</span>
+                <span class="attempt-banks">{{ banksOf(attempt) }}</span>
                 <span class="attempt-meta">
                   {{ attempt.mode === 'instant' ? i18n.t('quizSetup.instantFeedback') : i18n.t('quizSetup.examSimulation') }}
                   · {{ i18n.t('quizHistory.questionCount', { count: attempt.answers.length }) }}
@@ -58,6 +61,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .attempt-header:hover { border-color: var(--color-purple); }
       .attempt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
       .attempt-exam { font-size: var(--font-size-sm); font-weight: 600; color: var(--text-primary); }
+      .attempt-banks { font-size: var(--font-size-xs); color: var(--text-secondary); }
       .attempt-meta { font-size: var(--font-size-xs); color: var(--text-muted); }
       .attempt-score { font-size: var(--font-size-base); font-weight: 700; color: var(--color-purple); white-space: nowrap; }
       .chevron { color: var(--text-muted); flex-shrink: 0; }
@@ -68,6 +72,7 @@ export class QuizHistoryComponent {
   protected readonly quiz = inject(QuizService);
   protected readonly attemptsService = inject(QuizAttemptsService);
   protected readonly i18n = inject(I18nService);
+  private readonly banks = inject(BanksService);
 
   private readonly packs = inject(PacksService);
   /** Finished attempts of the open certification only. */
@@ -78,6 +83,15 @@ export class QuizHistoryComponent {
 
   constructor() {
     void this.attemptsService.load();
+  }
+
+  /** Same author/version line the setup shows for a paused session. */
+  banksOf(attempt: QuizAttempt): string {
+    return attemptBankLabel(attempt, (id) => this.banks.getById(id), {
+      allBanks: this.i18n.t('quizSetup.resumeAllBanks'),
+      untitled: this.i18n.t('banks.untitled'),
+      deleted: this.i18n.t('quizSetup.resumeDeletedBank'),
+    });
   }
 
   openResults(attempt: QuizAttempt): void {
