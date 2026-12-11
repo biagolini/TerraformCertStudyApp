@@ -7,7 +7,7 @@ import { MAX_IN_PROGRESS_ATTEMPTS, QuizAttempt } from '../../core/models/quiz-at
 import { QuizMode, QuizScope } from '../../core/models/quiz.model';
 import { PacksService } from '../../core/services/packs.service';
 import { BanksService } from '../../core/services/banks.service';
-import { bankLabel } from '../../core/models/bank.model';
+import { attemptBankLabel } from '../../core/utils/attempt-bank-label.util';
 import { BankPickerComponent, everyBankSelected } from '../../shared/components/bank-picker.component';
 import { ConfirmMathDialogComponent } from '../../shared/components/confirm-math-dialog.component';
 import { ProfileService } from '../../core/services/profile.service';
@@ -382,14 +382,11 @@ export class QuizSetupComponent {
    * certification can be told apart. Older attempts without bankIds, and
    * sessions over every bank, read "All banks". */
   banksOf(attempt: QuizAttempt): string {
-    const ids = attempt.bankIds?.length ? attempt.bankIds : (attempt.settings?.bankIds ?? []);
-    if (ids.length === 0) return this.i18n.t('quizSetup.resumeAllBanks');
-    return ids
-      .map((id) => {
-        const bank = this.banks.getById(id);
-        return bank ? bankLabel(bank, this.i18n.t('banks.untitled')) : this.i18n.t('quizSetup.resumeDeletedBank');
-      })
-      .join(', ');
+    return attemptBankLabel(attempt, (id) => this.banks.getById(id), {
+      allBanks: this.i18n.t('quizSetup.resumeAllBanks'),
+      untitled: this.i18n.t('banks.untitled'),
+      deleted: this.i18n.t('quizSetup.resumeDeletedBank'),
+    });
   }
 
   formatStartedAt(startedAt: number): string {

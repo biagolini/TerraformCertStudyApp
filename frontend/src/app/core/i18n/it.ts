@@ -1114,6 +1114,7 @@ export const IT: Record<string, string> = {
   'performance.best': 'Migliore',
   'performance.chartLabel': 'Punteggio di ogni simulazione nel tempo, con la soglia tratteggiata',
   'performance.date': 'Data',
+  'performance.exam': 'Esame di prova',
   'performance.emptyBody': 'Completa una simulazione per vedere qui l\'andamento e la padronanza per dominio.',
   'performance.emptyTitle': 'Ancora nessun tentativo completato',
   'performance.evolution': 'Andamento del punteggio',

@@ -1116,6 +1116,7 @@ export const EN: Record<string, string> = {
   'performance.best': 'Best',
   'performance.chartLabel': 'Score of each mock exam over time, with the pass mark as a dashed line',
   'performance.date': 'Date',
+  'performance.exam': 'Practice exam',
   'performance.emptyBody': 'Finish a mock exam to see your score evolution and domain mastery here.',
   'performance.emptyTitle': 'No finished attempts yet',
   'performance.evolution': 'Score evolution',

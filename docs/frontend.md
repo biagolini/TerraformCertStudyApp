@@ -90,7 +90,7 @@ All services live in `core/services/` and are `{ providedIn: 'root' }` singleton
 | `LightboxService` | App-wide image viewer state |
 
 Icons: every icon is `<app-icon name="…">` (`shared/components/icon.component.ts`, outline SVGs); emojis and Unicode pictographs are not used (`scripts/check-no-emoji.mjs`, see `.kiro/steering/ui-icons.md`).
-| `QuizService` / `QuizAttemptsService` | Quiz run state (bank selection, clock, answers, annotations, flags, tutor Q&A, pass mark) and persisted attempts; up to 5 in-progress attempts can be open and switched between via "Save and exit". A session left open in one certification is parked when another certification's mock-exam tab opens. The resume list names the banks each session draws from (`QuizAttempt.bankIds`, or "All banks") |
+| `QuizService` / `QuizAttemptsService` | Quiz run state (bank selection, clock, answers, annotations, flags, tutor Q&A, pass mark) and persisted attempts; up to 5 in-progress attempts can be open and switched between via "Save and exit". A session left open in one certification is parked when another certification's mock-exam tab opens. The resume list, history, results, performance history and export all name the banks each session draws from (`QuizAttempt.bankIds`, or "All banks"), resolved through `core/utils/attempt-bank-label.util.ts` |
 | `ChatService` | Chat session CRUD, message append/streaming, summary management |
 | `ScriptsService` | Transcript CRUD |
 | `SettingsService` | User preferences (interface language, nav order, quiz toolbar layout, translation target) |
@@ -113,7 +113,7 @@ When adding user-facing text, add the key to all four dictionaries (`core/i18n/e
 
 Auth uses `amazon-cognito-identity-js` directly against the User Pool, with no hosted UI in the normal flow. `AuthService` builds a `CognitoUserPool` from `environment.cognito.userPoolId` and `clientId`, and `login(email, password)` runs the SRP flow via `authenticateUser`. A first-login `newPasswordRequired` challenge is surfaced so the UI can call `completeNewPassword`.
 
-`getValidToken()` is the single entry point for a usable JWT. It calls `user.getSession()`, which transparently refreshes the id token with the refresh token when needed. State is exposed as signals: `isAuthenticated`, `ready`, `reauthenticating`, `offline`, `nextRetryAt`, `currentUserEmail`.
+`getValidToken()` is the single entry point for a usable JWT. It calls `user.getSession()`, which transparently refreshes the id token with the refresh token when needed. The app client issues 12-hour access/ID tokens and a 30-day refresh token (`aws_cognito.tf`), so a normal study session does not need a refresh round trip. State is exposed as signals: `isAuthenticated`, `ready`, `reauthenticating`, `offline`, `nextRetryAt`, `currentUserEmail`.
 
 Offline handling matters here: a failure to reach Cognito is distinguished from a genuine auth rejection (the library throws a literal `Network error`, or `navigator.onLine` is false). On a network failure the app stays on the current screen, flips `offline`, and retries silently every 30 minutes or immediately on the browser `online` event. Only a genuinely invalid session redirects to `/login`.
 
@@ -201,7 +201,7 @@ The catalog covers AWS, Anthropic, HashiCorp Terraform, MongoDB, Kubernetes (CKA
 
 ## Export System
 
-- **Single file:** downloads a `.md` with title + `exportIntroQuestions` + questions grouped by domain
+- **Single file:** downloads a `.md` with title + `exportIntroQuestions` + questions grouped by domain. When the source is mock exams, it also lists each selected practice exam (`author · version`, date) and, with answers included, attributes every answer to its practice exam
 - **Split mode:** toggle "Split into multiple files" → generates a `.zip` containing balanced `.md` parts (each with full title + intro)
 - **By domain:** download all questions from selected domains
 - **File naming:** `{certification-name}-{suffix}.md` or `{certification-name}-N-parts.zip`

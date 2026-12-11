@@ -1114,6 +1114,7 @@ export const ES: Record<string, string> = {
   'performance.best': 'Mejor',
   'performance.chartLabel': 'Nota de cada simulacro en el tiempo, con el aprobado en línea discontinua',
   'performance.date': 'Fecha',
+  'performance.exam': 'Simulacro',
   'performance.emptyBody': 'Termina un simulacro para ver aquí tu evolución y dominio por área.',
   'performance.emptyTitle': 'Aún no hay intentos terminados',
   'performance.evolution': 'Evolución de la nota',
