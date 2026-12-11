@@ -28,6 +28,7 @@ import { DomainBadgeComponent } from '../../shared/components/domain-badge.compo
 import { BankPickerComponent, everyBankSelected } from '../../shared/components/bank-picker.component';
 import { IconComponent } from '../../shared/components/icon.component';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { attemptBankLabel } from '../../core/utils/attempt-bank-label.util';
 
 type BankQuestionFilter = ExportBankFilter;
 
@@ -115,7 +116,10 @@ const FILE_PREVIEW_LIMIT = 6;
                       <button type="button" class="attempt-row" [class.selected]="selectedAttempts().has(a.attempt.id)" [attr.aria-pressed]="selectedAttempts().has(a.attempt.id)" (click)="toggleAttempt(a.attempt.id)">
                         <span class="check" aria-hidden="true">@if (selectedAttempts().has(a.attempt.id)) { <app-icon name="check" size="12" /> }</span>
                         <span class="attempt-main">
-                          <span class="attempt-title">{{ a.attempt.mode === 'instant' ? i18n.t('quizSetup.instantFeedback') : i18n.t('quizSetup.examSimulation') }} · {{ i18n.t('quizHistory.questionCount', { count: a.attempt.answers.length }) }}</span>
+                          <span class="attempt-title">{{ banksOf(a.attempt) }}</span>
+                          <span class="ui-faint">
+                            {{ a.attempt.mode === 'instant' ? i18n.t('quizSetup.instantFeedback') : i18n.t('quizSetup.examSimulation') }} · {{ i18n.t('quizHistory.questionCount', { count: a.attempt.answers.length }) }}
+                          </span>
                           <span class="ui-faint">
                             {{ formatDate(a.attempt.finishedAt ?? a.attempt.startedAt) }}
                             @if (a.inProgress) {
@@ -178,8 +182,11 @@ const FILE_PREVIEW_LIMIT = 6;
                     @for (r of selectedAttemptRows(); track r.attempt.id) {
                       <li class="range-row">
                         <span class="range-name">
-                          {{ r.attempt.mode === 'instant' ? i18n.t('quizSetup.instantFeedback') : i18n.t('quizSetup.examSimulation') }}
-                          <span class="ui-faint">· {{ formatDate(r.attempt.finishedAt ?? r.attempt.startedAt) }}</span>
+                          {{ banksOf(r.attempt) }}
+                          <span class="ui-faint">
+                            · {{ r.attempt.mode === 'instant' ? i18n.t('quizSetup.instantFeedback') : i18n.t('quizSetup.examSimulation') }}
+                            · {{ formatDate(r.attempt.finishedAt ?? r.attempt.startedAt) }}
+                          </span>
                         </span>
                         <span class="range-fields">
                           <label>{{ i18n.t('exportPage.rangeFrom') }}
@@ -543,6 +550,20 @@ export class ExportComponent {
   );
   /** Selected mock exams in list order, for the per-exam range fields. */
   protected readonly selectedAttemptRows = computed(() => this.attemptRows().filter((r) => this.selectedAttempts().has(r.attempt.id)));
+  /** Author/version (and date) of every selected mock exam, written into the
+   * exported Markdown so a file keeps track of which practice exam it came
+   * from, including when several attempts are merged. */
+  private readonly exportSource = computed(() => {
+    if (this.source() !== 'attempts') return undefined;
+    const lines = this.selectedAttemptRows().map(
+      (r) => `${this.banksOf(r.attempt)} (${new Date(r.attempt.finishedAt ?? r.attempt.startedAt).toISOString().slice(0, 10)})`,
+    );
+    return lines.length ? { label: this.i18n.t('exportPage.sourceAttempts'), lines } : undefined;
+  });
+  /** Bank label by attempt id, used to attribute each exported answer. */
+  private readonly attemptLabelById = computed(
+    () => new Map(this.selectedAttemptRows().map((r) => [r.attempt.id, this.banksOf(r.attempt)])),
+  );
   protected readonly allBanksSelected = computed(() => everyBankSelected(this.banks.banks(), this.selectedBanks()));
   protected readonly allAttemptsSelected = computed(
     () => this.attempts().length > 0 && this.attempts().every((a) => this.selectedAttempts().has(a.id)),
@@ -809,16 +830,17 @@ export class ExportComponent {
     if (files.length === 0) return;
     const pack = this.packs.activePack();
     const appendix = this.source() === 'attempts' && this.includeAnswers() ? this.answerAppendix() : undefined;
+    const source = this.exportSource();
 
     if (files.length === 1) {
       const [f] = files;
-      const content = this.exportService.buildMarkdownContent(f.questions, 1, 1, pack, appendix);
+      const content = this.exportService.buildMarkdownContent(f.questions, 1, 1, pack, appendix, source);
       this.exportService.downloadFile(content, this.fileName(f));
       return;
     }
 
     const out = files.map((f) => ({
-      content: this.exportService.buildMarkdownContent(f.questions, f.part, f.totalParts, pack, appendix),
+      content: this.exportService.buildMarkdownContent(f.questions, f.part, f.totalParts, pack, appendix, source),
       filename: this.fileName(f),
     }));
     void this.exportService.downloadZip(out, this.zipName());
@@ -851,6 +873,15 @@ export class ExportComponent {
     return f.totalParts > 1 ? `${domain} · ${f.part}/${f.totalParts}` : domain;
   }
 
+  /** Same author/version line the setup shows for a paused session. */
+  banksOf(attempt: QuizAttempt): string {
+    return attemptBankLabel(attempt, (id) => this.banks.getById(id), {
+      allBanks: this.i18n.t('quizSetup.resumeAllBanks'),
+      untitled: this.i18n.t('banks.untitled'),
+      deleted: this.i18n.t('quizSetup.resumeDeletedBank'),
+    });
+  }
+
   formatDate(ms: number): string {
     return new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   }
@@ -875,11 +906,13 @@ export class ExportComponent {
       const entry = this.entryById().get(q.id);
       if (!entry) continue;
       const correct = correctLetters(q).join(', ') || '—';
+      const labels = this.attemptLabelById();
       const lines = entry.answers.map((a) => {
         const date = new Date(a.at).toISOString().slice(0, 10);
+        const source = labels.get(a.attemptId);
         const mine = a.selected.length > 0 ? a.selected.join(', ') : '(no answer)';
         const verdict = a.score >= 1 ? 'correct' : a.score > 0 ? `partial, ${Math.round(a.score * 100)}%` : 'incorrect';
-        return `- ${date}: ${mine} — ${verdict}`;
+        return source ? `- ${date} (${source}): ${mine} — ${verdict}` : `- ${date}: ${mine} — ${verdict}`;
       });
       map.set(q.id, ['#### My answers:', `Correct: ${correct}`, '', ...lines].join('\n'));
     }
