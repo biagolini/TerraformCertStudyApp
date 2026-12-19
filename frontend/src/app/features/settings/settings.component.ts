@@ -53,6 +53,7 @@ import { BUILD_TIME_ISO, formatBuildTime } from '../../core/build-info';
           </details>
           <div class="ui-actions">
             <a routerLink="/profile" class="ui-btn ui-btn-sm">{{ i18n.t('app.profile') }}</a>
+            <a routerLink="/notes" class="ui-btn ui-btn-sm">{{ i18n.t('notes.allTitle') }}</a>
             <a routerLink="/costs" class="ui-btn ui-btn-sm">{{ i18n.t('settings.costsAndBudget') }}</a>
             <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" (click)="auth.logout()">{{ i18n.t('app.signOut') }}</button>
           </div>
@@ -260,6 +261,52 @@ import { BUILD_TIME_ISO, formatBuildTime } from '../../core/build-info';
             ><span class="thumb"></span></button>
             <span>{{ i18n.t('settings.highlightCorrectAlternative') }}</span>
           </label>
+        </section>
+
+        <section class="block">
+          <header class="section-header">
+            <h3>{{ i18n.t('settings.noteDeletion') }}</h3>
+            <p class="helper">{{ i18n.t('settings.noteDeletionHelp') }}</p>
+          </header>
+          <!-- Each question only appears once the one above it is on. -->
+          <label class="switch-row">
+            <button
+              type="button"
+              class="ui-switch"
+              [class.on]="noteDeletion().deleteWithPack"
+              (click)="settings.setNoteDeletion({ deleteWithPack: !noteDeletion().deleteWithPack })"
+              role="switch"
+              [attr.aria-checked]="noteDeletion().deleteWithPack"
+              [attr.aria-label]="i18n.t('settings.noteDeleteWithPack')"
+            ><span class="thumb"></span></button>
+            <span>{{ i18n.t('settings.noteDeleteWithPack') }}</span>
+          </label>
+          @if (noteDeletion().deleteWithPack) {
+            <div class="nested">
+              <label class="switch-row">
+                <button
+                  type="button"
+                  class="ui-switch"
+                  [class.on]="noteDeletion().includeShared"
+                  (click)="settings.setNoteDeletion({ includeShared: !noteDeletion().includeShared })"
+                  role="switch"
+                  [attr.aria-checked]="noteDeletion().includeShared"
+                  [attr.aria-label]="i18n.t('settings.noteDeleteShared')"
+                ><span class="thumb"></span></button>
+                <span>{{ i18n.t('settings.noteDeleteShared') }}</span>
+              </label>
+              @if (noteDeletion().includeShared) {
+                <div class="nested" role="radiogroup" [attr.aria-label]="i18n.t('settings.noteDeleteSharedWhen')">
+                  <span class="helper">{{ i18n.t('settings.noteDeleteSharedWhen') }}</span>
+                  <div class="ui-segmented">
+                    <button type="button" role="radio" [class.on]="noteDeletion().sharedMode === 'unused'" [attr.aria-checked]="noteDeletion().sharedMode === 'unused'" (click)="settings.setNoteDeletion({ sharedMode: 'unused' })">{{ i18n.t('settings.noteDeleteSharedUnused') }}</button>
+                    <button type="button" role="radio" [class.on]="noteDeletion().sharedMode === 'always'" [attr.aria-checked]="noteDeletion().sharedMode === 'always'" (click)="settings.setNoteDeletion({ sharedMode: 'always' })">{{ i18n.t('settings.noteDeleteSharedAlways') }}</button>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+          <p class="helper">{{ i18n.t('settings.noteDeletionBroadNever') }}</p>
         </section>
 
         <section class="block">
@@ -581,6 +628,13 @@ import { BUILD_TIME_ISO, formatBuildTime } from '../../core/build-info';
         color: var(--color-red);
         line-height: 1.45;
       }
+      .nested {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-sm);
+        padding-left: var(--space-lg);
+        border-left: 2px solid var(--bg-border);
+      }
       .switch-row {
         display: flex;
         align-items: center;
@@ -665,6 +719,7 @@ export class SettingsComponent {
   protected readonly auth = inject(AuthService);
   protected readonly i18n = inject(I18nService);
   protected readonly verdictFlash = this.settings.quizVerdictFlash;
+  protected readonly noteDeletion = this.settings.noteDeletion;
 
   /** Compile time of the running bundle, to spot a stale cached copy on a phone. */
   protected readonly buildTime = computed(() =>

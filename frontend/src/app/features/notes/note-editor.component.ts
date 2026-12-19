@@ -16,7 +16,12 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Note, countWords } from '../../core/models/note.model';
+import { Note, NoteScope, countWords } from '../../core/models/note.model';
+import { Pack } from '../../core/models/pack.model';
+import { PacksService } from '../../core/services/packs.service';
+import { canDeleteInPack, emptyScope, hasAssociation, normalizeScope, resolveScope, scopeForPack } from '../../core/utils/note-scope.util';
+import { NoteScopeEditorComponent, keepCovering } from './note-scope-editor.component';
+import { NoteScopeBadgesComponent } from './note-scope-badges.component';
 import { NotesService } from '../../core/services/notes.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.component';
@@ -51,12 +56,17 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
  */
 const NOTE_UPLOAD_MAX_BYTES = 1024 * 1024;
 
+/** Order-insensitive comparison key for a scope draft. */
+function scopeKey(scope: NoteScope): string {
+  return JSON.stringify({ all: scope.all, providers: [...scope.providers].sort(), packIds: [...scope.packIds].sort() });
+}
+
 @Component({
   selector: 'app-note-editor',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[style.--note-bar-height]': "barHeight() + 'px'" },
-  imports: [IconComponent, FormsModule, MarkdownRendererComponent, NoteCopilotComponent, NoteOutlineComponent, NoteHistoryComponent, NoteThemePickerComponent, NoteExportMenuComponent],
+  imports: [IconComponent, FormsModule, MarkdownRendererComponent, NoteCopilotComponent, NoteOutlineComponent, NoteHistoryComponent, NoteThemePickerComponent, NoteExportMenuComponent, NoteScopeEditorComponent, NoteScopeBadgesComponent],
   template: `
     <div class="editor-shell" [class.with-copilot]="copilotOpen()">
       <div class="editor-main">
@@ -72,7 +82,7 @@ const NOTE_UPLOAD_MAX_BYTES = 1024 * 1024;
               }
             </div>
             <button type="button" class="ui-btn ui-btn-sm" [disabled]="saveState() === 'saving'" (click)="cancelEdit()">{{ i18n.t('common.cancel') }}</button>
-            <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" [disabled]="!dirty() || saveState() === 'saving'" (click)="saveEdit()"><app-icon name="check" /> {{ i18n.t('common.save') }}</button>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" [disabled]="!canSave() || saveState() === 'saving'" (click)="saveEdit()"><app-icon name="check" /> {{ i18n.t('common.save') }}</button>
           } @else {
             <button type="button" class="ui-btn ui-btn-sm" [class.ui-btn-soft]="outlineOpen()" (click)="settings.setNoteOutlineOpen(!outlineOpen())" [attr.aria-pressed]="outlineOpen()"><app-icon name="list-ordered" /> {{ i18n.t('notes.outline') }}</button>
             <app-note-theme-picker />
@@ -87,7 +97,15 @@ const NOTE_UPLOAD_MAX_BYTES = 1024 * 1024;
           <button type="button" class="ui-btn ui-btn-sm" [disabled]="loading() || saveState() === 'saving'" (click)="mdInput.click()" [title]="i18n.t('notes.uploadMdHint')"><app-icon name="upload" /> {{ i18n.t('notes.uploadMd') }}</button>
           <input #mdInput type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden (change)="onMarkdownFile($event)" />
           <button type="button" class="ui-btn ui-btn-sm ui-btn-soft" (click)="copilotOpen.set(!copilotOpen())" [attr.aria-pressed]="copilotOpen()"><app-icon name="sparkles" /> {{ i18n.t('notes.copilot') }}</button>
-          <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" (click)="confirmDelete.set(true)" [attr.aria-label]="i18n.t('notes.deleteNote')"><app-icon name="trash" /></button>
+          <!-- A note shared with all certifications or a provider is only deleted from the All notes page. -->
+          <button
+            type="button"
+            class="ui-btn ui-btn-sm ui-btn-danger"
+            [disabled]="!canDelete()"
+            (click)="confirmDelete.set(true)"
+            [attr.aria-label]="canDelete() ? i18n.t('notes.deleteNote') : i18n.t('notes.deleteOnlyFromAll')"
+            [title]="canDelete() ? i18n.t('notes.deleteNote') : i18n.t('notes.deleteOnlyFromAll')"
+          ><app-icon name="trash" /></button>
         </div>
 
         @if (confirmLeave()) {
@@ -127,6 +145,24 @@ const NOTE_UPLOAD_MAX_BYTES = 1024 * 1024;
           @if (tagsText().trim()) {
             <p class="tags"><app-icon name="tag" size="14" /> {{ tagsText() }}</p>
           }
+        }
+
+        @if (resolved().missing) {
+          <div class="scope-alert" role="alert">
+            <app-icon name="alert-triangle" />
+            <div>
+              <strong>{{ i18n.t('notes.scopeMissingTitle') }}</strong>
+              <p>{{ i18n.t('notes.scopeMissingBody') }}</p>
+            </div>
+            @if (!editing()) {
+              <button type="button" class="ui-btn ui-btn-sm" (click)="startEdit()">{{ i18n.t('notes.scopeMissingAction') }}</button>
+            }
+          </div>
+        }
+        @if (editing()) {
+          <app-note-scope-editor [(scope)]="scopeDraft" [lockedPack]="contextPack()" [packs]="packs.packs()" />
+        } @else if (!resolved().missing) {
+          <app-note-scope-badges [note]="note()" />
         }
 
         @if (editing()) {
@@ -260,6 +296,7 @@ const NOTE_UPLOAD_MAX_BYTES = 1024 * 1024;
       @if (copilotOpen()) {
         <app-note-copilot
           [noteId]="note().id"
+          [pack]="copilotPack()"
           [title]="title()"
           [markdown]="pendingChange()?.after ?? body()"
           [concept]="concept()"
@@ -342,6 +379,28 @@ const NOTE_UPLOAD_MAX_BYTES = 1024 * 1024;
       }
       .spacer {
         flex: 1;
+      }
+      .scope-alert {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: var(--space-sm);
+        padding: var(--space-sm) var(--space-md);
+        border-radius: var(--radius-md);
+        border: 1px solid var(--color-amber);
+        color: var(--text-primary);
+      }
+      .scope-alert > app-icon {
+        color: var(--color-amber);
+        margin-top: 2px;
+      }
+      .scope-alert > div {
+        flex: 1 1 240px;
+      }
+      .scope-alert p {
+        margin: 0;
+        font-size: var(--font-size-sm);
+        color: var(--text-muted);
       }
       .confirm {
         display: flex;
@@ -618,11 +677,14 @@ const NOTE_UPLOAD_MAX_BYTES = 1024 * 1024;
 })
 export class NoteEditorComponent implements OnInit, OnDestroy {
   private readonly notes = inject(NotesService);
+  protected readonly packs = inject(PacksService);
   private readonly integration = inject(NoteIntegrationService);
   protected readonly settings = inject(SettingsService);
   protected readonly i18n = inject(I18nService);
 
   readonly note = input.required<Note>();
+  /** The certification the note is open in; null on the All notes page. */
+  readonly contextPack = input<Pack | null>(null);
   readonly back = output<void>();
   readonly deleted = output<void>();
 
@@ -661,10 +723,30 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
   /** Last saved state, for dirty tracking and Cancel. */
   private readonly saved = signal({ title: '', tags: '', body: '' });
 
+  /** Where the note shows up, being edited; saved together with title, tags and body. */
+  readonly scopeDraft = signal<NoteScope>(emptyScope());
+  private readonly savedScope = signal('');
+  /** The stored scope as the app reads it (a missing association behaves as "all" and is flagged). */
+  readonly resolved = computed(() => resolveScope(this.note(), this.notes.packIds()));
+  readonly canDelete = computed(() => !this.contextPack() || canDeleteInPack(this.resolved()));
+  /** Certification the copilot describes: the one the note is open in, else the first one its scope names. */
+  readonly copilotPack = computed<Pack | null>(() => {
+    const ctx = this.contextPack();
+    if (ctx) return ctx;
+    const r = this.resolved();
+    const packs = this.packs.packs();
+    return packs.find((p) => r.packIds.includes(p.id)) ?? packs.find((p) => !!p.provider && r.providers.includes(p.provider)) ?? null;
+  });
+
   readonly dirty = computed(() => {
     const s = this.saved();
-    return this.editing() && (this.body() !== s.body || this.title() !== s.title || this.tagsText() !== s.tags);
+    return (
+      this.editing() &&
+      (this.body() !== s.body || this.title() !== s.title || this.tagsText() !== s.tags || scopeKey(this.scopeDraft()) !== this.savedScope())
+    );
   });
+  /** An unassociated note can be saved just to record the association shown in the editor. */
+  readonly canSave = computed(() => this.dirty() || (this.editing() && this.resolved().missing && hasAssociation(this.scopeDraft())));
   readonly outlineOpen = this.settings.noteOutlineOpen;
   /** Text theme class for the note body; none when it follows the site theme. */
   readonly themeClass = computed(() => readingThemeClass(this.settings.noteReadingTheme()));
@@ -756,6 +838,7 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     const tags = n.tags.join(', ');
     this.title.set(n.title);
     this.tagsText.set(tags);
+    this.resetScopeDraft();
     try {
       const body = await this.notes.loadBody(n.id);
       this.body.set(body);
@@ -803,6 +886,7 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     const s = this.saved();
     this.title.set(s.title);
     this.tagsText.set(s.tags);
+    this.restoreSavedScope();
     this.body.set(s.body);
     this.error.set(null);
     this.saveState.set('idle');
@@ -845,6 +929,7 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     if (!s.title.trim()) this.title.set(fileName.replace(/\.(md|markdown|txt)$/i, '').trim());
     else this.title.set(s.title);
     this.tagsText.set(s.tags);
+    this.restoreSavedScope();
     this.body.set(body);
     // Saved: back to reading, with a confirmation (persist resolves only after the
     // API stored the body). Failed: keep it as a draft in the editor so Save can retry;
@@ -1010,6 +1095,7 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     const s = this.saved();
     this.title.set(s.title);
     this.tagsText.set(s.tags);
+    this.restoreSavedScope();
     this.body.set(markdown);
     await this.persist();
   }
@@ -1111,16 +1197,49 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** Writes title, tags and body. Only a changed body makes a new version. */
+  /** The editor starts from the stored scope (links to deleted certifications
+   * dropped). An unassociated note starts from the certification it is open
+   * in, or from nothing on the All notes page; either way it is only written
+   * on Save. Inside a certification the scope always keeps covering it. */
+  private restoreSavedScope(): void {
+    this.scopeDraft.set(JSON.parse(this.savedScope()) as NoteScope);
+  }
+
+  private resetScopeDraft(): void {
+    const stored = normalizeScope(this.note().scope);
+    const existing = this.notes.packIds();
+    const ctx = this.contextPack();
+    let draft: NoteScope = stored ? { ...stored, packIds: stored.packIds.filter((id) => existing.has(id)) } : emptyScope();
+    if (!hasAssociation(draft)) draft = ctx ? scopeForPack(ctx.id) : emptyScope();
+    draft = keepCovering(draft, ctx);
+    this.scopeDraft.set(draft);
+    this.savedScope.set(scopeKey(draft));
+  }
+
+  /** Writes title, tags, scope and body. Only a changed body makes a new version. */
   private async persist(): Promise<boolean> {
     const id = this.note().id;
     const before = this.saved();
     const next = { title: this.title(), tags: this.tagsText(), body: this.body() };
+    const scope = this.scopeDraft();
+    const scopeChanged = scopeKey(scope) !== this.savedScope();
+    // Every note keeps at least one association. An unassociated note may
+    // still be saved without one (it stays flagged); one that has an
+    // association cannot lose all of them.
+    if (!hasAssociation(scope) && !this.resolved().missing) {
+      this.saveState.set('error');
+      this.error.set(this.i18n.t('notes.scopeRequired'));
+      return false;
+    }
     this.saveState.set('saving');
     this.error.set(null);
     try {
       if (next.title !== before.title) this.notes.updateMeta(id, { title: next.title });
       if (next.tags !== before.tags) this.notes.updateMeta(id, { tags: next.tags.split(',') });
+      if ((scopeChanged || this.resolved().missing) && hasAssociation(scope)) {
+        this.notes.updateMeta(id, { scope });
+        this.savedScope.set(scopeKey(scope));
+      }
       if (next.body !== before.body) await this.notes.saveBody(id, next.body);
       this.saved.set(next);
       this.saveState.set('saved');

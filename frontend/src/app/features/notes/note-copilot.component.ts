@@ -3,8 +3,7 @@ import { ChangeDetectionStrategy, Component, ElementRef, effect, inject, input, 
 import { Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { BedrockService } from '../../core/services/bedrock.service';
-import { PacksService } from '../../core/services/packs.service';
-import { toPackContext } from '../../core/models/pack.model';
+import { Pack, toPackContext } from '../../core/models/pack.model';
 import { SettingsService } from '../../core/services/settings.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { COPILOT_ACTIONS, COPILOT_ACTION_INSTRUCTIONS, CONCEPT_APPLY_REQUEST, CopilotAction, buildConceptProposalRequest } from '../../core/utils/assistant-prompt.util';
@@ -259,12 +258,13 @@ interface CopilotMessage {
 })
 export class NoteCopilotComponent {
   private readonly bedrock = inject(BedrockService);
-  private readonly packs = inject(PacksService);
   private readonly settings = inject(SettingsService);
   private readonly router = inject(Router);
   protected readonly i18n = inject(I18nService);
 
   readonly noteId = input.required<string>();
+  /** Certification the replies are written for; null means a generic IT certification. */
+  readonly pack = input<Pack | null>(null);
   readonly title = input.required<string>();
   /** The note as the copilot should see it: with a proposal awaiting approval already applied. */
   readonly markdown = input.required<string>();
@@ -379,7 +379,9 @@ export class NoteCopilotComponent {
     const before = this.markdown();
     this.error.set(null);
     this.messages.update((list) => [...list, { role: 'user', content, label }]);
-    const pack = this.packs.activePack();
+    // A shared note can be open with no certification around it (All notes
+    // page); the prompt then describes a generic IT certification.
+    const pack = this.pack();
     this.controller = new AbortController();
     this.streaming.set(true);
     this.draft.set('');
@@ -390,7 +392,7 @@ export class NoteCopilotComponent {
         this.title(),
         this.markdown(),
         this.messages().map((m) => ({ role: m.role, content: m.content })),
-        toPackContext(pack),
+        pack ? toPackContext(pack) : { name: '', description: '', domains: [] },
         this.settings.defaultModel(),
         this.controller.signal,
         this.settings.outputLanguage(),

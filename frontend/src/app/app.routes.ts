@@ -39,6 +39,16 @@ export const routes: Routes = [
         loadComponent: () => import('./features/backup/backup-page.component').then((m) => m.BackupPageComponent),
       },
       {
+        // All notes, across certifications. Same component as the workspace
+        // notes tab; the missing :packId puts it in global mode.
+        path: 'notes',
+        loadComponent: () => import('./features/notes/notes-page.component').then((m) => m.NotesPageComponent),
+      },
+      {
+        path: 'notes/:noteId',
+        loadComponent: () => import('./features/notes/notes-page.component').then((m) => m.NotesPageComponent),
+      },
+      {
         path: 'costs',
         loadComponent: () => import('./features/costs/costs-page.component').then((m) => m.CostsPageComponent),
       },

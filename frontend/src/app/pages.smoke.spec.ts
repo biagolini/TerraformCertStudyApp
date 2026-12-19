@@ -77,7 +77,7 @@ const question: Question = {
 
 const note: Note = {
   id: 'n1',
-  packId: 'p1',
+  scope: { all: false, providers: [], packIds: ['p1'] },
   title: 'VPC endpoints cheat sheet',
   tags: ['networking'],
   excerpt: 'Gateway vs interface endpoints',

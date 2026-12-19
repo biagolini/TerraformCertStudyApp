@@ -8,18 +8,32 @@ import { examPath } from '../../core/utils/routes.util';
 import { NoteEditorComponent } from './note-editor.component';
 import { NoteSortMenuComponent } from './note-sort-menu.component';
 import { SettingsService } from '../../core/services/settings.service';
-import { NOTE_LIST_VIEWS, sortNotes } from '../../core/models/note.model';
+import { NOTE_LIST_VIEWS, Note, sortNotes } from '../../core/models/note.model';
+import { PacksService } from '../../core/services/packs.service';
+import { ProviderCategory } from '../../core/models/pack.model';
+import { noteInPack, resolveScope, scopeForPack } from '../../core/utils/note-scope.util';
+import { NoteScopeBadgesComponent } from './note-scope-badges.component';
 
-/** /exam/:packId/notes[/:noteId] — note list, or the editor when a note is open. */
+/** What the All notes page is narrowed to. */
+type GlobalFilter = { kind: 'none' } | { kind: 'missing' } | { kind: 'provider'; provider: ProviderCategory } | { kind: 'pack'; packId: string };
+
+/**
+ * One page for both note lists, told apart by the route:
+ * - /exam/:packId/notes[/:noteId]: the notes shown in that certification
+ *   (its own, its provider's, and the ones shared with all);
+ * - /notes[/:noteId]: every note, with filters by provider and certification.
+ * The editor opens in the same context, which decides what the note may do
+ * there (see NoteEditorComponent.contextPack).
+ */
 @Component({
   selector: 'app-notes-page',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [IconComponent, FormsModule, RouterLink, NoteEditorComponent, NoteSortMenuComponent],
+  imports: [IconComponent, FormsModule, RouterLink, NoteEditorComponent, NoteSortMenuComponent, NoteScopeBadgesComponent],
   template: `
     @if (noteId(); as id) {
       @if (notes.getById(id); as note) {
-        <app-note-editor [note]="note" (back)="toList()" (deleted)="toList()" />
+        <app-note-editor [note]="note" [contextPack]="contextPack()" (back)="toList()" (deleted)="toList()" />
       } @else {
         <section class="ui-empty">
           <h3>{{ i18n.t('notes.notFound') }}</h3>
@@ -30,15 +44,18 @@ import { NOTE_LIST_VIEWS, sortNotes } from '../../core/models/note.model';
       <div class="ui-page">
         <header class="ui-page-head">
           <div>
-            <h2>{{ i18n.t('notes.title') }}</h2>
-            <p>{{ i18n.t('notes.subtitle') }}</p>
+            <h2>{{ global() ? i18n.t('notes.allTitle') : i18n.t('notes.title') }}</h2>
+            <p>{{ global() ? i18n.t('notes.allSubtitle') : i18n.t('notes.subtitle') }}</p>
           </div>
           <div class="ui-actions">
+            @if (!global()) {
+              <a class="ui-btn" routerLink="/notes"><app-icon name="layers" /> {{ i18n.t('notes.allLink') }}</a>
+            }
             <button type="button" class="ui-btn ui-btn-primary" [disabled]="creating()" (click)="create()"><app-icon name="plus" /> {{ i18n.t('notes.newNote') }}</button>
           </div>
         </header>
 
-        @if (notes.notes().length > 0) {
+        @if (base().length > 0) {
           <div class="tools">
             <div class="search-row">
             <label class="ui-search">
@@ -54,6 +71,20 @@ import { NOTE_LIST_VIEWS, sortNotes } from '../../core/models/note.model';
               }
             </div>
             </div>
+            @if (global()) {
+              <div class="ui-chip-row" role="group" [attr.aria-label]="i18n.t('notes.filterBy')">
+                <button type="button" class="ui-chip" [class.active]="filter().kind === 'none'" (click)="filter.set({ kind: 'none' })">{{ i18n.t('notes.filterAll') }}</button>
+                @for (p of providerOptions(); track p) {
+                  <button type="button" class="ui-chip" [class.active]="isProviderFilter(p)" (click)="toggleFilter({ kind: 'provider', provider: p })">{{ i18n.t('provider.' + p) }}</button>
+                }
+                @for (p of packs.packs(); track p.id) {
+                  <button type="button" class="ui-chip" [class.active]="isPackFilter(p.id)" (click)="toggleFilter({ kind: 'pack', packId: p.id })">{{ p.code || p.name }}</button>
+                }
+                @if (missingCount() > 0) {
+                  <button type="button" class="ui-chip ui-chip-bad" [class.active]="filter().kind === 'missing'" (click)="toggleFilter({ kind: 'missing' })"><app-icon name="alert-triangle" size="12" /> {{ i18n.t('notes.scopeMissingBadge') }} ({{ missingCount() }})</button>
+                }
+              </div>
+            }
             @if (tags().length > 0) {
               <div class="ui-chip-row">
                 @for (t of tags(); track t) {
@@ -64,7 +95,7 @@ import { NOTE_LIST_VIEWS, sortNotes } from '../../core/models/note.model';
           </div>
         }
 
-        @if (notes.notes().length === 0) {
+        @if (base().length === 0) {
           <section class="ui-empty">
             <span class="icon" aria-hidden="true"><app-icon name="file-text" size="28" /></span>
             <h3>{{ i18n.t('notes.emptyTitle') }}</h3>
@@ -81,6 +112,9 @@ import { NOTE_LIST_VIEWS, sortNotes } from '../../core/models/note.model';
                   <tr>
                     <th scope="col">{{ i18n.t('notes.sort_title') }}</th>
                     <th scope="col" class="col-tags">{{ i18n.t('notes.tags') }}</th>
+                    @if (global()) {
+                      <th scope="col" class="col-scope">{{ i18n.t('notes.scopeTitle') }}</th>
+                    }
                     <th scope="col" class="num">{{ i18n.t('notes.sort_wordCount') }}</th>
                     <th scope="col" class="col-created">{{ i18n.t('notes.sort_createdAt') }}</th>
                     <th scope="col">{{ i18n.t('notes.sort_updatedAt') }}</th>
@@ -103,6 +137,9 @@ import { NOTE_LIST_VIEWS, sortNotes } from '../../core/models/note.model';
                           </div>
                         }
                       </td>
+                      @if (global()) {
+                        <td class="col-scope"><app-note-scope-badges [note]="n" /></td>
+                      }
                       <td class="num">{{ n.wordCount }}</td>
                       <td class="col-created">{{ formatDate(n.createdAt) }}</td>
                       <td>{{ formatDate(n.updatedAt) }}</td>
@@ -124,6 +161,9 @@ import { NOTE_LIST_VIEWS, sortNotes } from '../../core/models/note.model';
                       <span class="ui-chip">#{{ t }}</span>
                     }
                   </div>
+                }
+                @if (global() || isOrphan(n)) {
+                  <app-note-scope-badges [note]="n" />
                 }
                 <span class="ui-faint meta">{{ i18n.t('notes.words', { n: n.wordCount }) }} · {{ formatDate(n.updatedAt) }}</span>
               </a>
@@ -224,6 +264,7 @@ import { NOTE_LIST_VIEWS, sortNotes } from '../../core/models/note.model';
       }
       @media (max-width: 640px) {
         .col-created,
+        .col-scope,
         .col-tags {
           display: none;
         }
@@ -264,32 +305,95 @@ export class NotesPageComponent {
   /** Cards or table; saved in the user's settings, so it follows them across visits and browsers. */
   readonly view = this.settings.noteListView;
 
-  readonly packId = input.required<string>();
+  protected readonly packs = inject(PacksService);
+
+  /** Set on /exam/:packId/notes, absent on /notes (the All notes page). */
+  readonly packId = input<string | null>(null);
   readonly noteId = input<string | null>(null);
+
+  readonly global = computed(() => !this.packId());
+  /** The certification this page is in; the workspace resolver makes it the active one. */
+  readonly contextPack = computed(() => (this.global() ? null : this.packs.activePack()));
+  readonly filter = signal<GlobalFilter>({ kind: 'none' });
+
+  /** Every note this page can show before search, tag and filters. */
+  readonly base = computed(() => (this.global() ? this.notes.all() : this.notes.notes()));
+
+  /** Providers worth offering as a filter: those of a certification or named by a note. */
+  readonly providerOptions = computed(() => {
+    const set = new Set<ProviderCategory>();
+    for (const p of this.packs.packs()) if (p.provider) set.add(p.provider);
+    for (const n of this.notes.all()) for (const p of resolveScope(n, this.notes.packIds()).providers) set.add(p);
+    return [...set].sort();
+  });
+  readonly missingCount = computed(() => this.notes.all().filter((n) => this.isOrphan(n)).length);
 
   readonly query = signal('');
   readonly tag = signal('');
   readonly creating = signal(false);
   readonly error = signal<string | null>(null);
 
-  readonly tags = computed(() => [...new Set(this.notes.notes().flatMap((n) => n.tags))].sort());
+  readonly tags = computed(() => [...new Set(this.base().flatMap((n) => n.tags))].sort());
 
   readonly filtered = computed(() => {
     const q = this.query().trim().toLowerCase();
     const tag = this.tag();
-    const matching = this.notes
-      .notes()
+    const matching = this.base()
+      .filter((n) => this.matchesFilter(n))
       .filter((n) => !tag || n.tags.includes(tag))
       .filter((n) => !q || `${n.title} ${n.excerpt} ${n.tags.join(' ')}`.toLowerCase().includes(q));
     return sortNotes(matching, this.settings.noteSort(), this.i18n.lang());
   });
 
   listLink(): string[] {
-    return examPath(this.packId(), 'notes');
+    const packId = this.packId();
+    return packId ? examPath(packId, 'notes') : ['/notes'];
   }
 
   noteLink(id: string): string[] {
-    return examPath(this.packId(), 'notes', id);
+    const packId = this.packId();
+    return packId ? examPath(packId, 'notes', id) : ['/notes', id];
+  }
+
+  isOrphan(n: Note): boolean {
+    return resolveScope(n, this.notes.packIds()).missing;
+  }
+
+  isProviderFilter(p: ProviderCategory): boolean {
+    const f = this.filter();
+    return f.kind === 'provider' && f.provider === p;
+  }
+
+  isPackFilter(id: string): boolean {
+    const f = this.filter();
+    return f.kind === 'pack' && f.packId === id;
+  }
+
+  toggleFilter(next: GlobalFilter): void {
+    this.filter.set(JSON.stringify(next) === JSON.stringify(this.filter()) ? { kind: 'none' } : next);
+  }
+
+  /** "Shown in" semantics, like a certification's own list: a provider filter
+   * keeps the notes that would show in a certification of that provider. */
+  private matchesFilter(n: Note): boolean {
+    if (!this.global()) return true;
+    const f = this.filter();
+    const existing = this.notes.packIds();
+    switch (f.kind) {
+      case 'none':
+        return true;
+      case 'missing':
+        return resolveScope(n, existing).missing;
+      case 'pack': {
+        const pack = this.packs.packs().find((p) => p.id === f.packId);
+        return !!pack && noteInPack(n, pack, existing);
+      }
+      case 'provider': {
+        const r = resolveScope(n, existing);
+        const providerOf = new Map(this.packs.packs().map((p) => [p.id, p.provider]));
+        return r.all || r.providers.includes(f.provider) || r.packIds.some((id) => providerOf.get(id) === f.provider);
+      }
+    }
   }
 
   open(id: string): void {
@@ -304,7 +408,11 @@ export class NotesPageComponent {
     this.creating.set(true);
     this.error.set(null);
     try {
-      const note = await this.notes.create(this.packId(), this.i18n.t('notes.untitled'));
+      // Inside a certification a new note belongs to it; on the All notes page
+      // it starts shared with all certifications (the user narrows it in the editor).
+      const packId = this.packId();
+      const scope = packId ? scopeForPack(packId) : { all: true, providers: [], packIds: [] };
+      const note = await this.notes.create(scope, this.i18n.t('notes.untitled'));
       void this.router.navigate(this.noteLink(note.id));
     } catch (err) {
       this.error.set(err instanceof Error ? err.message : String(err));

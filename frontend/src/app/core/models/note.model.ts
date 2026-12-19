@@ -1,3 +1,14 @@
+import { ProviderCategory } from './pack.model';
+
+/** Which certifications a note belongs to. The parts combine: the note shows
+ * in a certification when `all` is on, when the certification's provider is
+ * listed, or when its id is listed. */
+export interface NoteScope {
+  all: boolean;
+  providers: ProviderCategory[];
+  packIds: string[];
+}
+
 /**
  * Study note metadata, persisted as `NOTE#{id}` in the general table. The
  * Markdown body is NOT stored here: it lives in the private assets bucket at
@@ -7,7 +18,14 @@
  */
 export interface Note {
   id: string;
-  packId: string;
+  /** Where the note shows up (see note-scope.util.ts). Required on every new
+   * note; missing or empty means the association is unknown, and the note is
+   * then treated as shown everywhere and flagged until the user sets it. */
+  scope?: NoteScope;
+  /** Legacy single-certification link from before `scope` existed. Ignored
+   * when reading (a note without `scope` is treated as unassociated) and
+   * dropped on the next write that sets `scope`. */
+  packId?: string;
   title: string;
   tags: string[];
   /** First characters of the body, refreshed on every save, for list previews and search. */

@@ -3,7 +3,7 @@ import { Note, sortNotes } from './note.model';
 
 const note = (id: string, title: string, wordCount: number, createdAt: number, updatedAt: number): Note => ({
   id,
-  packId: 'p',
+  scope: { all: false, providers: [], packIds: ['p'] },
   title,
   tags: [],
   excerpt: '',

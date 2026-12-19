@@ -497,7 +497,6 @@ export class HomePageComponent {
     const q = this.query().trim().toLowerCase();
     const questionCounts = countBy(this.questions.allQuestions(), (x) => x.packId);
     const bankCounts = countBy(this.banks.all(), (x) => x.packId);
-    const noteCounts = countBy(this.notes.all(), (x) => x.packId);
     const attemptCounts = countBy(this.attempts.finishedAttempts(), (x) => x.packId);
     return [...this.packs.packs()]
       .filter((p) => !q || `${p.code ?? ''} ${p.name}`.toLowerCase().includes(q))
@@ -506,7 +505,8 @@ export class HomePageComponent {
         pack,
         questions: questionCounts.get(pack.id) ?? 0,
         banks: bankCounts.get(pack.id) ?? 0,
-        notes: noteCounts.get(pack.id) ?? 0,
+        // Shared notes (all, a provider, several certifications) count in every certification they show in.
+        notes: this.notes.countFor(pack),
         attempts: attemptCounts.get(pack.id) ?? 0,
         status: this.profile.statusOf(this.profile.trackKey(pack)),
       }));

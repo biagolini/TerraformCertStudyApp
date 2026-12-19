@@ -19,6 +19,8 @@ import { PackDraft, PacksService } from '../../core/services/packs.service';
 import { BanksService, DEFAULT_BANK_AUTHOR } from '../../core/services/banks.service';
 import { ProfileService } from '../../core/services/profile.service';
 import { QuestionsService } from '../../core/services/questions.service';
+import { NotesService } from '../../core/services/notes.service';
+import { SettingsService } from '../../core/services/settings.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 
 /**
@@ -219,6 +221,12 @@ import { I18nService } from '../../core/i18n/i18n.service';
           @if (confirmDelete()) {
             <div class="danger" role="alert">
               <p>{{ i18n.t('packEditor.deletePackConfirmBody', { name: pack()?.name, count: questionsInPack() }) }}</p>
+              @if (notePlan(); as plan) {
+                <p>{{ i18n.t('certDialog.deleteNotesSummary', { deleted: plan.deleteIds.length, kept: plan.unlinkIds.length }) }}</p>
+                @if (plan.orphanedIds.length > 0) {
+                  <p>{{ i18n.t('certDialog.deleteNotesOrphaned', { count: plan.orphanedIds.length }) }}</p>
+                }
+              }
               <div class="ui-actions">
                 <button type="button" class="ui-btn ui-btn-sm" (click)="confirmDelete.set(false)">{{ i18n.t('common.cancel') }}</button>
                 <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" (click)="remove()">{{ i18n.t('common.delete') }}</button>
@@ -455,6 +463,8 @@ export class CertificationDialogComponent implements OnInit {
   private readonly profile = inject(ProfileService);
   private readonly questions = inject(QuestionsService);
   protected readonly i18n = inject(I18nService);
+  private readonly notes = inject(NotesService);
+  private readonly settingsService = inject(SettingsService);
 
   /** Certification being edited; null = create. */
   readonly pack = input<Pack | null>(null);
@@ -511,6 +521,15 @@ export class CertificationDialogComponent implements OnInit {
     const eco = this.eco();
     return this.available().filter((e) => eco === 'all' || e.provider === eco);
   });
+  /** What the delete does to the notes linked to this certification, under the
+   * user's settings (the data Lambda applies the same rules). Null when none is linked. */
+  readonly notePlan = computed(() => {
+    const id = this.pack()?.id;
+    if (!id) return null;
+    const plan = this.notes.planPackDeletion(id, this.settingsService.noteDeletion());
+    return plan.deleteIds.length + plan.unlinkIds.length > 0 ? plan : null;
+  });
+
   readonly questionsInPack = computed(() => {
     const id = this.pack()?.id;
     return id ? this.questions.allQuestions().filter((q) => q.packId === id).length : 0;

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { NotesService } from '../../core/services/notes.service';
+import { scopeForPack } from '../../core/utils/note-scope.util';
 import { PacksService } from '../../core/services/packs.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { IconComponent } from '../../shared/components/icon.component';
@@ -132,7 +133,7 @@ export class SummaryNotePickerComponent {
     this.busy.set(true);
     this.error.set(null);
     try {
-      const noteId = this.choice() === NEW_NOTE ? (await this.notesService.create(packId, this.newTitle().trim())).id : this.choice();
+      const noteId = this.choice() === NEW_NOTE ? (await this.notesService.create(scopeForPack(packId), this.newTitle().trim())).id : this.choice();
       this.settings.saveSummaryNote(packId, noteId);
       this.picked.emit(noteId);
     } catch (err) {

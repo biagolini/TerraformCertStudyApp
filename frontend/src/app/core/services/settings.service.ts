@@ -12,10 +12,12 @@ import {
   DEFAULT_SETTINGS,
   IMPORT_REVIEW_CONCURRENCY_MAX,
   NOTE_READING_THEMES,
+  NoteDeletionSettings,
   NoteReadingTheme,
   ReviewMode,
   ThemeMode,
   migrateSettings,
+  resolveNoteDeletion,
 } from '../models/settings.model';
 import { HeaderActionId, resolveHeaderActions } from '../models/header-action.model';
 import { InterfaceLanguage } from '../models/i18n.model';
@@ -260,6 +262,16 @@ export class SettingsService {
     const current = this.bankSort();
     if (sort.field === current.field && sort.dir === current.dir) return;
     this.update((s) => ({ ...s, bankSort: { field: sort.field, dir: sort.dir } }));
+  }
+
+  /** Missing or partial values fall back to DEFAULT_NOTE_DELETION (keep every note), the same rule the data Lambda applies. */
+  readonly noteDeletion = computed<NoteDeletionSettings>(() => resolveNoteDeletion(this.state().noteDeletion));
+
+  setNoteDeletion(patch: Partial<NoteDeletionSettings>): void {
+    const next = { ...this.noteDeletion(), ...patch };
+    const current = this.noteDeletion();
+    if (next.deleteWithPack === current.deleteWithPack && next.includeShared === current.includeShared && next.sharedMode === current.sharedMode) return;
+    this.update((s) => ({ ...s, noteDeletion: next }));
   }
 
   readonly noteListView = computed<NoteListView>(() => {

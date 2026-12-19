@@ -4,6 +4,7 @@ import { Question } from '../models/question.model';
 import { BanksService } from './banks.service';
 import { CatalogService } from './catalog.service';
 import { NotesService } from './notes.service';
+import { scopeForPack } from '../utils/note-scope.util';
 import { PacksService } from './packs.service';
 import { QuestionsService } from './questions.service';
 import { StorageService } from './storage.service';
@@ -167,7 +168,7 @@ export class StarterKitService {
       this.questions.add({ ...q, id: newId(), packId: pack.id, bankId: bank.id, createdAt: now - i, updatedAt: now - i });
     });
     await this.storage.flushPendingSync();
-    await this.notes.create(pack.id, 'Welcome to your workspace', WELCOME_NOTE, ['getting-started']);
+    await this.notes.create(scopeForPack(pack.id), 'Welcome to your workspace', WELCOME_NOTE, ['getting-started']);
     return pack;
   }
 }
