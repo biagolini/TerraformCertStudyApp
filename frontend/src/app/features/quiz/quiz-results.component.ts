@@ -2,6 +2,7 @@ import { IconComponent } from '../../shared/components/icon.component';
 import { TutorDialogComponent } from '../tutor/tutor-dialog.component';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { DomainBadgeComponent } from '../../shared/components/domain-badge.component';
+import { QuestionCorrectionComponent } from './question-correction.component';
 import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.component';
 import { Question } from '../../core/models/question.model';
 import { QuizAnswer } from '../../core/models/quiz.model';
@@ -27,7 +28,7 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
 @Component({
   selector: 'app-quiz-results',
   standalone: true,
-  imports: [IconComponent, DomainBadgeComponent, MarkdownRendererComponent, TutorDialogComponent],
+  imports: [IconComponent, DomainBadgeComponent, MarkdownRendererComponent, TutorDialogComponent, QuestionCorrectionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="results-card">
@@ -167,6 +168,7 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
                     <app-markdown-renderer [source]="row.question.generalComment" />
                   </div>
                 }
+                <app-question-correction [question]="row.question" />
                 <div class="row-actions">
                   <span class="ui-faint"><app-icon name="clock" size="14" /> {{ formatClockValue(timeFor(row.question.id)) }}</span>
                   <span class="row-actions-right">

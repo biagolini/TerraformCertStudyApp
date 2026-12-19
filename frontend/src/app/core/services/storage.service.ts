@@ -143,6 +143,13 @@ export class StorageService {
     this.diffAndSync('questions', previous, questions, (id) => `${this.apiUrl}/data/questions/${id}`, () => this._questions());
   }
 
+  /** Swaps one question in the local copy without pushing it: used after the
+   * server already stored a correction, so the next diff sees it as unchanged
+   * and does not write it a second time. */
+  replaceQuestionLocal(question: Question): void {
+    this._questions.set(this._questions().map((q) => (q.id === question.id ? question : q)));
+  }
+
   clearQuestions(): void {
     const previous = this._questions();
     this._questions.set([]);

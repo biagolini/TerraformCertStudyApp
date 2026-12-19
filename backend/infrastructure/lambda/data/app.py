@@ -615,6 +615,97 @@ def put_question(item_id):
     return _json({"ok": True})
 
 
+# Fields a correction may never change: they place the question in the user's
+# data (certification, bank) or record when it was created.
+_CORRECTION_LOCKED = ("id", "packId", "bankId", "createdAt")
+# Keys a question may carry without every stored row having them.
+_CORRECTION_OPTIONAL = ("starred", "generalComment", "language", "correctedByUser")
+
+
+def _validate_correction(old, new):
+    """Returns an error message when `new` is not a valid correction of `old`, else None.
+
+    The structure must stay the one already stored: every key of the stored row
+    is present with a compatible type, and no unknown key sneaks in. The
+    client checks the same things, but a pasted AI answer is untrusted input
+    and this is the last line before the write.
+    """
+    if not isinstance(new, dict):
+        return "The corrected question must be a JSON object."
+    allowed = set(old) | set(_CORRECTION_OPTIONAL)
+    unknown = sorted(set(new) - allowed)
+    if unknown:
+        return f"Unknown field(s): {', '.join(unknown)}."
+    for key, old_value in old.items():
+        if key in _CORRECTION_OPTIONAL:
+            continue
+        if key not in new:
+            return f"Missing field: {key}."
+        # bool is an int in Python; keep the two apart.
+        old_type = bool if isinstance(old_value, bool) else (int, float) if isinstance(old_value, (int, float)) else type(old_value)
+        if not isinstance(new[key], old_type) or (old_type is not bool and isinstance(new[key], bool)):
+            return f"Field {key} has an incompatible type."
+    for key in _CORRECTION_LOCKED:
+        if key in old and new.get(key) != old[key]:
+            return f"Field {key} cannot be changed by a correction."
+    alternatives = new.get("alternatives")
+    if not isinstance(alternatives, list) or len(alternatives) < 2:
+        return "A question needs at least two alternatives."
+    letters = []
+    for alt in alternatives:
+        if not isinstance(alt, dict):
+            return "Each alternative must be an object."
+        if not isinstance(alt.get("letter"), str) or not isinstance(alt.get("text"), str) \
+                or not isinstance(alt.get("isCorrect"), bool) or not isinstance(alt.get("comment", ""), str):
+            return "Each alternative needs letter, text (strings), isCorrect (boolean) and comment (string)."
+        letters.append(alt["letter"])
+    if len(set(letters)) != len(letters):
+        return "Alternative letters must be unique."
+    if not any(alt["isCorrect"] for alt in alternatives):
+        return "At least one alternative must be correct."
+    return None
+
+
+@app.route("/data/questions/<item_id>/correction", methods=["POST"])
+def correct_question(item_id):
+    """Applies a user-approved correction to one EXISTING question.
+
+    Never creates an item: the write is conditional on the stored row being
+    exactly the one that was read, so a missing question answers 404 instead
+    of being recreated, and a concurrent edit (e.g. a star toggled in another
+    tab) answers 409 instead of being overwritten. The id always comes from the
+    URL, never from the pasted JSON.
+    """
+    pk = _user_pk()
+    if not pk:
+        return _error("Unauthorized", 401)
+    key = {"pk": pk, "sk": f"QUESTION#{item_id}"}
+    item = questions_table.get_item(Key=key).get("Item")
+    if not item:
+        return _error("Question not found", 404)
+    stored = item["data"]
+    old = json.loads(stored) if isinstance(stored, str) else stored
+    body = request.get_json(force=True, silent=True) or {}
+    incoming = body.get("question")
+    problem = _validate_correction(old, incoming)
+    if problem:
+        return _error(problem, 400)
+    merged = {**old, **incoming, "id": item_id, "updatedAt": int(time.time() * 1000), "correctedByUser": True}
+    try:
+        questions_table.update_item(
+            Key=key,
+            UpdateExpression="SET #d = :new",
+            ConditionExpression="attribute_exists(pk) AND attribute_exists(sk) AND #d = :old",
+            ExpressionAttributeNames={"#d": "data"},
+            ExpressionAttributeValues={":new": json.dumps(merged), ":old": stored},
+        )
+    except ClientError as err:
+        if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return _error("The question changed while you were correcting it. Reload and try again.", 409)
+        raise
+    return _json({"question": merged})
+
+
 @app.route("/data/scripts/<item_id>", methods=["PUT"])
 def put_script(item_id):
     pk = _user_pk()

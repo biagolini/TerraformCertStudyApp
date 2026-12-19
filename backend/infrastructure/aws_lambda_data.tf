@@ -110,6 +110,8 @@ resource "aws_iam_role_policy" "lambda_data_dynamodb" {
         "dynamodb:GetItem",
         "dynamodb:Query",
         "dynamodb:PutItem",
+        # Conditional in-place write of a corrected question (POST /data/questions/{id}/correction).
+        "dynamodb:UpdateItem",
         "dynamodb:DeleteItem",
         "dynamodb:BatchWriteItem",
       ]

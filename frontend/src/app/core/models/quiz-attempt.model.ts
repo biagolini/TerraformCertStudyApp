@@ -1,4 +1,4 @@
-import { QuizMode, QuizScope, QuizSettings } from './quiz.model';
+import { QuizMode, QuizScope, QuizSettings, ScoreOverride } from './quiz.model';
 import { TextRange } from '../utils/text-range.util';
 import { AlternativeSnapshot } from '../utils/alternative-shuffle.util';
 
@@ -39,6 +39,8 @@ export interface QuizAttemptAnswer {
   markedForReview: boolean;
   /** Tutor Q&A about this question during or after the attempt (see TutorDialogComponent). */
   tutor?: TutorMessage[];
+  /** The student corrected this question mid-exam and chose how it counts (see QuizService.applyCorrection). */
+  scoreOverride?: ScoreOverride;
 }
 
 export interface TutorMessage {

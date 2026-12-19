@@ -2,7 +2,7 @@ import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { Question, correctLetters as questionCorrectLetters } from '../models/question.model';
 import { DEFAULT_PASSING_SCORE_PERCENT, Pack } from '../models/pack.model';
 import { QuizAttempt, QuizAttemptAnswer, QuizAttemptStatus, TutorMessage } from '../models/quiz-attempt.model';
-import { DEFAULT_QUIZ_SETTINGS, QuizAnswer, QuizPhase, QuizScope, QuizSettings } from '../models/quiz.model';
+import { DEFAULT_QUIZ_SETTINGS, QuizAnswer, QuizPhase, QuizScope, QuizSettings, ScoreOverride } from '../models/quiz.model';
 import { slugify } from '../utils/file-splitter.util';
 import { TextRange, toggleRanges } from '../utils/text-range.util';
 import { applyAlternativeOrder, shuffleAlternatives } from '../utils/alternative-shuffle.util';
@@ -531,7 +531,7 @@ export class QuizService {
     const graded: Record<string, QuizAnswer> = {};
     for (const q of this.questionsState()) {
       const existing = this.answersState()[q.id] ?? EMPTY_ANSWER;
-      const score = scoreAnswer(questionCorrectLetters(q), existing.selected, partialCredit);
+      const score = overrideScore(existing.scoreOverride) ?? scoreAnswer(questionCorrectLetters(q), existing.selected, partialCredit);
       graded[q.id] = { ...existing, checked: true, correct: score === 1, score };
     }
     this.answersState.set(graded);
@@ -545,6 +545,85 @@ export class QuizService {
 
     void this.attemptsService.save(attempt).then((ok) => {
       if (!ok) console.error('[QuizService] Failed to save quiz attempt — it will not appear in History.');
+    });
+  }
+
+  /**
+   * Puts a corrected question into the session that is open and decides how it
+   * counts. The answers are keyed by question id, so a question can only ever
+   * be counted once however many times it is corrected. In a finished attempt
+   * the saved result is recomputed and saved again.
+   */
+  applyCorrection(corrected: Question, override: ScoreOverride): void {
+    const phase = this.phaseState();
+    if (phase !== 'running' && phase !== 'results') return;
+    const current = this.questionsState().find((q) => q.id === corrected.id);
+    if (!current) return;
+
+    // A shuffled copy keeps its order and letters when the corrected question
+    // still fits it; otherwise the bank's order is shown (see applyAlternativeOrder).
+    const shown = current.alternatives.some((a) => a.sourceLetter)
+      ? applyAlternativeOrder(corrected, current.alternatives.map((a) => ({ letter: a.letter, text: a.text, sourceLetter: a.sourceLetter })))
+      : corrected;
+    this.questionsState.update((list) => list.map((q) => (q.id === shown.id ? shown : q)));
+
+    const previous = this.answersState()[shown.id] ?? EMPTY_ANSWER;
+    // Exam mode keeps its answers unchecked until finish(), which honors the override.
+    const graded = phase === 'results' || this.settingsState().mode === 'instant';
+    let answer: QuizAnswer;
+    if (override === 'unanswered') {
+      answer = { selected: [], checked: phase === 'results', correct: false, score: 0, scoreOverride: override };
+    } else {
+      const right = override === 'correct';
+      const selected = previous.selected.length > 0 || !right ? previous.selected : questionCorrectLetters(shown);
+      answer = {
+        selected,
+        checked: graded ? true : previous.checked,
+        correct: right,
+        score: right ? 1 : 0,
+        answeredAt: previous.answeredAt ?? Date.now(),
+        scoreOverride: override,
+      };
+    }
+    this.setAnswer(shown.id, answer);
+
+    if (phase === 'running') this.syncInProgress();
+    else this.saveCorrectedAttempt(shown, answer);
+  }
+
+  private saveCorrectedAttempt(question: Question, answer: QuizAnswer): void {
+    const attempt = this.lastAttemptState();
+    if (!attempt) return;
+    const answers = attempt.answers.map((a) =>
+      a.questionId !== question.id
+        ? a
+        : {
+            ...a,
+            title: question.title,
+            domain: question.domain,
+            selected: answer.selected,
+            correctLetters: questionCorrectLetters(question),
+            score: answer.score,
+            scoreOverride: answer.scoreOverride,
+            stemSnapshot: question.stem,
+            alternativesSnapshot: question.alternatives.map((alt) => ({
+              letter: alt.letter,
+              text: alt.text,
+              ...(alt.sourceLetter ? { sourceLetter: alt.sourceLetter } : {}),
+            })),
+          },
+    );
+    const totalScore = answers.reduce((sum, a) => sum + a.score, 0);
+    const maxScore = answers.length;
+    const updated: QuizAttempt = {
+      ...attempt,
+      answers,
+      totalScore,
+      scorePercent: maxScore === 0 ? 0 : Math.round((totalScore / maxScore) * 10000) / 100,
+    };
+    this.lastAttemptState.set(updated);
+    void this.attemptsService.save(updated).then((ok) => {
+      if (!ok) console.error('[QuizService] Failed to save the corrected attempt.');
     });
   }
 
@@ -573,6 +652,7 @@ export class QuizService {
         correct: a.score === 1,
         score: a.score,
         answeredAt: a.answeredAt,
+        ...(a.scoreOverride ? { scoreOverride: a.scoreOverride } : {}),
       };
       annotations[a.questionId] = { highlights: a.highlights, strikethroughs: a.strikethroughs, note: a.note };
       times[a.questionId] = a.timeSpentSeconds;
@@ -652,6 +732,7 @@ export class QuizService {
         correct: a.score === 1,
         score: a.score,
         answeredAt: a.answeredAt,
+        ...(a.scoreOverride ? { scoreOverride: a.scoreOverride } : {}),
       };
       times[a.questionId] = a.timeSpentSeconds;
     }
@@ -805,6 +886,7 @@ export class QuizService {
         timeSpentSeconds: times[q.id] ?? 0,
         markedForReview: flags[q.id] ?? false,
         ...(tutor[q.id]?.length ? { tutor: tutor[q.id] } : {}),
+        ...(a.scoreOverride ? { scoreOverride: a.scoreOverride } : {}),
       };
     });
     const totalScore = answerRecords.reduce((sum, a) => sum + a.score, 0);
@@ -927,6 +1009,11 @@ function sameSet(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
   const setB = new Set(b);
   return a.every((v) => setB.has(v));
+}
+
+/** The fixed score a "Suggest correction" choice stands for; undefined when grading is left to the letters. */
+function overrideScore(override: ScoreOverride | undefined): number | undefined {
+  return override === undefined ? undefined : override === 'correct' ? 1 : 0;
 }
 
 function shuffle<T>(items: T[]): T[] {

@@ -148,6 +148,8 @@ export interface Question {
                         // shown alongside the alternatives' comments (review
                         // viewer) or gated behind the same reveal-after-
                         // answering state (quiz runner) — never before them
+  correctedByUser?: boolean; // set by POST /data/questions/{id}/correction
+                        // (the "Suggest correction" flow); absent = never corrected
 }
 ```
 

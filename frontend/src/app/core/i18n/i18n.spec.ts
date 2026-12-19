@@ -28,6 +28,8 @@ describe('i18n dictionaries', () => {
       ...['updatedAt', 'createdAt', 'title', 'wordCount'].map((f) => `notes.sort_${f}`),
       ...['cards', 'table'].map((v) => `notes.view_${v}`),
       ...['correct', 'partial', 'incorrect'].map((v) => `quizRunner.verdict_${v}`),
+      ...['empty', 'parse', 'notObject', 'missing', 'type', 'id', 'locked', 'unknown', 'alternatives'].map((c) => `correction.err.${c}`),
+      ...['network', 'permission', 'notFound', 'conflict', 'server'].map((c) => `correction.save.${c}`),
       ...['date', 'alpha', 'count'].flatMap((k) => ['asc', 'desc'].map((d) => `notes.sortDir_${k}_${d}`)),
     ];
     expect(dynamic.filter((k) => !(k in EN))).toEqual([]);

@@ -22,11 +22,12 @@ import { BedrockService, TranslatedReviewContent } from '../../core/services/bed
 import { QuestionsService } from '../../core/services/questions.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { QuestionCorrectionComponent } from './question-correction.component';
 
 @Component({
   selector: 'app-quiz-runner',
   standalone: true,
-  imports: [IconComponent, AiDisclaimerComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, FormsModule, TutorDialogComponent, SummaryNotePickerComponent],
+  imports: [IconComponent, AiDisclaimerComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, FormsModule, TutorDialogComponent, SummaryNotePickerComponent, QuestionCorrectionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (question(); as q) {
@@ -380,6 +381,8 @@ import { I18nService } from '../../core/i18n/i18n.service';
                 [message]="i18n.t('reviewViewer.aiDisclaimerReview')"
               />
             }
+
+            <app-question-correction [question]="q" />
 
             <div class="runner-actions">
               <button type="button" class="ui-btn" [disabled]="progress().index === 0" (click)="quiz.previous()">{{ i18n.t('importReview.previous') }}</button>

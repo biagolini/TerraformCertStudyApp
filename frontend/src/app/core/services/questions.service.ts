@@ -118,6 +118,38 @@ export class QuestionsService {
     this.persist(next);
   }
 
+  /**
+   * Stores a user-approved correction through the dedicated endpoint, which
+   * updates the existing item in place (it never creates one). The local copy
+   * changes only after the server confirms, and the id always comes from the
+   * question already in the app, never from the corrected JSON.
+   */
+  async applyCorrection(id: string, corrected: Question): Promise<{ ok: true; question: Question } | { ok: false; error: string }> {
+    // A pending debounced write of this question would otherwise land after
+    // the correction and put the old text back.
+    await this.storage.flushPendingSync();
+    let res: Response;
+    try {
+      res = await this.storage.apiFetch(`/data/questions/${encodeURIComponent(id)}/correction`, {
+        method: 'POST',
+        body: JSON.stringify({ question: { ...corrected, id } }),
+      });
+    } catch {
+      return { ok: false, error: 'network' };
+    }
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) return { ok: false, error: 'permission' };
+      if (res.status === 404) return { ok: false, error: 'notFound' };
+      if (res.status === 409) return { ok: false, error: 'conflict' };
+      const detail = await res.json().then((b: { error?: string }) => b.error ?? '').catch(() => '');
+      return { ok: false, error: detail ? `server:${detail}` : 'server' };
+    }
+    const stored = ((await res.json()) as { question: Question }).question;
+    this.storage.replaceQuestionLocal(stored);
+    this.state.update((all) => all.map((q) => (q.id === id ? stored : q)));
+    return { ok: true, question: stored };
+  }
+
   toggleStarred(id: string): void {
     const current = this.getById(id);
     this.updatePartial(id, { starred: !(current?.starred ?? false) });

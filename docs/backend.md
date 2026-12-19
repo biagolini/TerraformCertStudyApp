@@ -88,6 +88,7 @@ backend/
 | GET / PUT | `/data/notes/{id}/content` | Read / write the note's Markdown body in S3 (1 MB cap; the metadata row must exist) |
 | POST | `/data/notes/{id}/images` | Presigned PUT for a note image; returns the `note/{noteId}/{filename}` reference |
 | PUT | `/data/questions/{id}` | Upsert a question |
+| POST | `/data/questions/{id}/correction` | Apply a user-approved correction to an existing question (see below) |
 | DELETE | `/data/questions/{id}` | Delete a question |
 | PUT | `/data/scripts/{id}` | Upsert a script |
 | DELETE | `/data/scripts/{id}` | Delete a script |
@@ -101,6 +102,8 @@ backend/
 | GET | `/data/imports` | List the user's import jobs |
 | GET | `/data/assets/presign` | Presigned GET URL for one question image (`?key={jobId}/{questionId}/{filename}`) or note image (`?key=note/{noteId}/{filename}`) |
 | POST | `/data/assets/upload` | Presigned PUT URL for a single hand-attached image (Add ready-made / edit mode) — mints its own id for the `{jobId}/{questionId}/{filename}` key shape, since a manual image isn't tied to any import job |
+
+**Question corrections.** `POST /data/questions/{id}/correction` takes `{ "question": {...} }` and never creates an item: it reads the stored row (404 when missing), checks the pasted question against it (every stored key present with the same type, no unknown keys, `id`/`packId`/`bankId`/`createdAt` unchanged, valid alternatives; 400 otherwise), then writes with `UpdateItem` under `attribute_exists(pk) AND #data = :old`, so a concurrent edit answers 409 instead of being overwritten. The id always comes from the URL. Fields the correction leaves out keep their stored value, and the Lambda sets `updatedAt` and `correctedByUser: true`. This is the only route that uses `dynamodb:UpdateItem`.
 
 **Model discovery (`GET /data/models`):**
 - Calls `ListFoundationModels(byOutputModality=TEXT)` + `ListInferenceProfiles(SYSTEM_DEFINED)`
