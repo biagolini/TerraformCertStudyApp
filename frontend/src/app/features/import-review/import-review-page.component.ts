@@ -1,12 +1,12 @@
 import { ImportJobProgressComponent } from '../../shared/components/import-job-progress.component';
-import { isImportJobRunning } from '../../core/models/import-job.model';
+import { AnswerKeyVersion, isImportJobRunning, versionLabel } from '../../core/models/import-job.model';
 import { importPath } from '../../core/utils/routes.util';
 import { ModelsService } from '../../core/services/models.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
-import { draftWarnings } from '../../core/utils/draft-checks.util';
+import { draftWarnings, isPromotableDraft } from '../../core/utils/draft-checks.util';
 import { ImportDraftQuestion } from '../../core/models/import-draft.model';
 import { ImportReviewService } from '../../core/services/import-review.service';
 import { ImportExamService } from '../../core/services/import-exam.service';
@@ -71,6 +71,30 @@ import { I18nService } from '../../core/i18n/i18n.service';
 
         @if (mismatchWarning(); as warning) {
           <p class="warn-line">{{ warning }}</p>
+        }
+
+        @if (job()?.answerKey; as key) {
+          <div class="answer-key-panel">
+            <span class="ui-label">{{ i18n.t('importReview.answerKeyVersion') }}</span>
+            @if (key.versions.length > 0) {
+              <select class="ui-input version-select" [value]="key.appliedVersion ?? ''" (change)="onApplyVersion($any($event.target).value)" [disabled]="applyingVersion()" [attr.aria-label]="i18n.t('importReview.answerKeyVersion')">
+                @if (!key.appliedVersion) {
+                  <option value="" disabled>{{ i18n.t('importReview.chooseVersion') }}</option>
+                }
+                @for (v of key.versions; track v.id) {
+                  <option [value]="v.id">{{ versionText(v) }}</option>
+                }
+              </select>
+            } @else {
+              <span class="ui-muted">{{ i18n.t('importReview.noAnswerKey') }}</span>
+            }
+            @for (w of key.warnings; track w) {
+              <p class="warn-line">{{ answerKeyWarning(w) }}</p>
+            }
+            @if (!key.appliedVersion && key.versions.length > 0) {
+              <p class="warn-line">{{ i18n.t('importReview.versionNotDetected') }}</p>
+            }
+          </div>
         }
 
         <div class="runner-body">
@@ -197,6 +221,9 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .review-progress { flex: 1; }
       .progress-text { font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
 
+      .answer-key-panel { display: flex; flex-direction: column; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border: 1px solid var(--bg-border); border-radius: var(--radius-md); background: var(--bg-input); }
+      .answer-key-panel .warn-line { margin: 0; }
+      .version-select { max-width: 520px; }
       .warn-line { color: var(--color-amber); font-size: var(--font-size-sm); }
       .error-line { color: var(--color-red); font-size: var(--font-size-sm); }
       .status-line { color: var(--text-muted); font-size: var(--font-size-sm); }
@@ -290,7 +317,7 @@ export class ImportReviewPageComponent implements OnInit {
   protected readonly pendingDrafts = computed(() => this.drafts().filter((d) => !d.promoted));
   protected readonly promotedCount = computed(() => this.drafts().filter((d) => d.promoted).length);
   protected readonly approvableCount = computed(
-    () => this.pendingDrafts().filter((d) => d.extractStatus === 'SUCCEEDED').length,
+    () => this.pendingDrafts().filter((d) => d.extractStatus === 'SUCCEEDED' && isPromotableDraft(d)).length,
   );
   protected readonly currentDraft = computed(() => this.allDrafts()[this.cursor()] ?? null);
   protected readonly isLast = computed(() => this.cursor() >= this.allDrafts().length - 1);
@@ -312,6 +339,49 @@ export class ImportReviewPageComponent implements OnInit {
     }
     return map;
   });
+
+  protected readonly applyingVersion = signal(false);
+
+  protected versionText(v: AnswerKeyVersion): string {
+    return versionLabel(v, this.i18n.t('importReview.versionType'));
+  }
+
+  /** Job-level answer-key warnings (see lambda/shared/exam_paper.py). */
+  protected answerKeyWarning(code: string): string {
+    const [name, value] = code.split(':');
+    const [found, expected] = (value ?? '').split('/');
+    switch (name) {
+      case 'count-mismatch':
+        return this.i18n.t('importReview.keyWarn_countMismatch', { found, expected });
+      case 'key-missing-numbers':
+        return this.i18n.t('importReview.keyWarn_missingNumbers', { n: value });
+      case 'key-extra-numbers':
+        return this.i18n.t('importReview.keyWarn_extraNumbers', { n: value });
+      case 'version-not-found':
+        return this.i18n.t('importReview.keyWarn_versionNotFound');
+      case 'key-unreadable':
+        return this.i18n.t('importReview.keyWarn_unreadable');
+      case 'key-pages-not-found':
+        return this.i18n.t('importReview.keyWarn_keyPagesNotFound');
+      default:
+        return code;
+    }
+  }
+
+  /** Applies another version of the key and reloads the drafts: matching is
+   * done in code on the server, by question number. */
+  async onApplyVersion(versionId: string): Promise<void> {
+    if (!versionId) return;
+    this.applyingVersion.set(true);
+    this.error.set(null);
+    try {
+      const result = await this.importExamService.applyAnswerKeyVersion(this.jobId(), versionId);
+      if (result.error) this.error.set(result.error);
+      else await this.reviewService.loadDrafts(this.jobId());
+    } finally {
+      this.applyingVersion.set(false);
+    }
+  }
 
   needsAttention(d: ImportDraftQuestion): boolean {
     return draftWarnings(d).length > 0;

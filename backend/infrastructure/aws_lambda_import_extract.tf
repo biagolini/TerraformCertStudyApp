@@ -14,6 +14,7 @@ resource "null_resource" "lambda_import_extract_build" {
     code_hash = sha256(join("", [
       filesha256("${local.lambda_src_dir}/import_extract/app.py"),
       filesha256("${local.lambda_src_dir}/import_extract/prompt.py"),
+      filesha256("${local.lambda_src_dir}/shared/exam_paper.py"),
       filesha256("${local.lambda_src_dir}/import_extract/requirements.txt"),
     ]))
   }
@@ -28,6 +29,9 @@ resource "null_resource" "lambda_import_extract_build" {
         --only-binary=:all: -r "${local.lambda_src_dir}/import_extract/requirements.txt" --quiet
       cp "${local.lambda_src_dir}/import_extract/app.py" "$BUILD/"
       cp "${local.lambda_src_dir}/import_extract/prompt.py" "$BUILD/"
+      # Shared exam-paper logic (no layer: one plain module copied into each
+      # Lambda that uses it, see lambda/shared/exam_paper.py).
+      cp "${local.lambda_src_dir}/shared/exam_paper.py" "$BUILD/"
       find "$BUILD" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
       find "$BUILD" -name "*.pyc" -delete 2>/dev/null || true
       cd "$BUILD" && zip -qr "${local.lambda_build_dir}/import_extract.zip" .
@@ -44,7 +48,9 @@ resource "aws_lambda_function" "import_extract" {
   architectures = ["arm64"]
   # Shorter than before (600s): the AgentCore review-agent call that
   # justified that headroom no longer happens in this Lambda.
-  timeout     = 180
+  # 300 s: room for the longer Bedrock throttling backoff (see app.py's
+  # MAX_CONVERSE_ATTEMPTS).
+  timeout     = 300
   memory_size = 512
   filename    = "${local.lambda_build_dir}/import_extract.zip"
 

@@ -1,3 +1,5 @@
+import { AnswerSource, QuestionSource, QuestionStatus } from './question.model';
+
 /** A structure-only extraction result awaiting human review before Phase 2
  * (explanation generation) — see backend/infrastructure/lambda/import_extract
  * (writes these) and lambda/import_explain (consumes them, on approval).
@@ -69,6 +71,13 @@ export interface ImportDraftQuestion {
    * the source gave none (bullets) or irregular ones — flagged on the review
    * screen until the reviewer saves an edit. See import_extract/app.py. */
   lettersRelabeled?: boolean;
+  /** Exam-paper drafts (see import_extract/app.py's _paper_fields). */
+  questionNumber?: number | null;
+  /** Codes such as 'broken-layout', 'mentions-figure', 'answer-missing': each one sends the reviewer to the PDF. */
+  flags?: string[];
+  questionStatus?: QuestionStatus;
+  answerSource?: AnswerSource | null;
+  source?: QuestionSource;
   error: string | null;
   preview: string | null;
   promoted: boolean;

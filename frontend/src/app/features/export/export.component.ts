@@ -9,7 +9,7 @@ import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { StorageService } from '../../core/services/storage.service';
 import { ExportBankFilter, ExportPreset, ExportSource } from '../../core/models/export-preset.model';
-import { Question, correctLetters, isStarred } from '../../core/models/question.model';
+import { Question, correctLetters, isStarred, isDisregarded } from '../../core/models/question.model';
 import { QuizAttempt, QuizAttemptAnswer } from '../../core/models/quiz-attempt.model';
 import {
   AttemptQuestionEntry,
@@ -70,7 +70,7 @@ const FILE_PREVIEW_LIMIT = 6;
                 <span class="source-icon"><app-icon name="layers" size="20" /></span>
                 <span class="source-text">
                   <strong>{{ i18n.t('exportPage.sourceBanks') }}</strong>
-                  <span>{{ i18n.t('exportPage.sourceBanksHint') }}</span>
+                  <span>{{ i18n.tt('exportPage.sourceBanksHint', studyTrack()) }}</span>
                 </span>
               </button>
               <button type="button" class="source-option" role="radio" [class.active]="source() === 'attempts'" [attr.aria-checked]="source() === 'attempts'" (click)="setSource('attempts')">
@@ -148,6 +148,14 @@ const FILE_PREVIEW_LIMIT = 6;
               <h3 class="step-title"><span class="step-num">2</span> {{ i18n.t('exportPage.filterTitle') }}</h3>
               <button type="button" class="ui-switch" [class.on]="filterOn()" role="switch" [attr.aria-checked]="filterOn()" [attr.aria-label]="i18n.t('exportPage.filterToggle')" (click)="setFilterOn(!filterOn())"><span class="thumb"></span></button>
             </div>
+            <!-- Applies whether or not the other filters are on: questions the
+                 student marked as not counting stay out unless asked for. -->
+            @if (disregardedInSource() > 0) {
+              <label class="option-row check-row">
+                <input type="checkbox" [ngModel]="includeDisregarded()" (ngModelChange)="setIncludeDisregarded($event)" />
+                <span class="option-label">{{ i18n.t('exportPage.includeDisregarded', { count: disregardedInSource() }) }}</span>
+              </label>
+            }
             @if (!filterOn()) {
               <p class="ui-faint">{{ i18n.t('exportPage.filterOffHint') }}</p>
             } @else {
@@ -208,9 +216,9 @@ const FILE_PREVIEW_LIMIT = 6;
 
               @if (domainChips().length > 0) {
                 <div class="sub-head">
-                  <span class="ui-label">{{ i18n.t('exportPage.domainsLabel') }}</span>
+                  <span class="ui-label">{{ i18n.tt('exportPage.domainsLabel', studyTrack()) }}</span>
                   @if (effectiveDomains().size > 0) {
-                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" (click)="setDomains(noIds)">{{ i18n.t('exportPage.allDomains') }}</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" (click)="setDomains(noIds)">{{ i18n.tt('exportPage.allDomains', studyTrack()) }}</button>
                   }
                 </div>
                 <div class="ui-chip-row">
@@ -249,8 +257,8 @@ const FILE_PREVIEW_LIMIT = 6;
               }
             </div>
             <div class="option-row">
-              <button type="button" class="ui-switch" [class.on]="splitByDomain()" role="switch" [attr.aria-checked]="splitByDomain()" [attr.aria-label]="i18n.t('exportPage.splitByDomain')" (click)="splitByDomain.set(!splitByDomain())"><span class="thumb"></span></button>
-              <span class="option-label">{{ i18n.t('exportPage.splitByDomain') }}</span>
+              <button type="button" class="ui-switch" [class.on]="splitByDomain()" role="switch" [attr.aria-checked]="splitByDomain()" [attr.aria-label]="i18n.tt('exportPage.splitByDomain', studyTrack())" (click)="splitByDomain.set(!splitByDomain())"><span class="thumb"></span></button>
+              <span class="option-label">{{ i18n.tt('exportPage.splitByDomain', studyTrack()) }}</span>
             </div>
             @if (splitBySize() && splitByDomain()) {
               <p class="ui-faint">{{ i18n.t('exportPage.splitCombinedHint', { max: maxPerFile() }) }}</p>
@@ -455,6 +463,8 @@ export class ExportComponent {
   protected readonly banks = inject(BanksService);
   protected readonly attemptsService = inject(QuizAttemptsService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
   protected readonly isStarred = isStarred;
   protected readonly noIds: ReadonlySet<string> = new Set();
 
@@ -505,6 +515,7 @@ export class ExportComponent {
     splitByDomain: this.splitByDomain(),
     includeAnswers: this.includeAnswers(),
     excludeUnanswered: this.excludeUnanswered(),
+    includeDisregarded: this.includeDisregarded(),
     attemptRanges: { ...this.attemptRanges() },
     filePrefix: this.filePrefix(),
   }));
@@ -522,6 +533,7 @@ export class ExportComponent {
     this.splitByDomain.set(!!p.splitByDomain);
     this.includeAnswers.set(!!p.includeAnswers);
     this.excludeUnanswered.set(!!p.excludeUnanswered);
+    this.includeDisregarded.set(!!p.includeDisregarded);
     this.attemptRanges.set({ ...(p.attemptRanges ?? {}) });
     this.filePrefix.set(p.filePrefix ?? '');
     this.manual.set(null);
@@ -576,6 +588,8 @@ export class ExportComponent {
   protected readonly selectedDomains = signal<ReadonlySet<string>>(new Set());
   /** Mock exams source: leave out questions with nothing selected. */
   protected readonly excludeUnanswered = signal(false);
+  /** Include questions marked as not counting (Question.disregarded); off by default. */
+  protected readonly includeDisregarded = signal(false);
   /** Mock exams source: question range per attempt, in that attempt's own numbering. */
   protected readonly attemptRanges = signal<Readonly<Record<string, { from: number | null; to: number | null }>>>({});
   /** Hand-picked question ids; null = follow the filters. Cleared whenever an upstream choice changes. */
@@ -608,7 +622,7 @@ export class ExportComponent {
   });
 
   /** Everything the chosen source offers, before any filter. */
-  protected readonly pool = computed<Question[]>(() => {
+  private readonly sourcePool = computed<Question[]>(() => {
     if (this.source() === 'banks') {
       const ids = new Set(this.banks.banks().map((b) => b.id).filter((id) => this.selectedBanks().has(id)));
       const all = this.questionsService.questions();
@@ -617,6 +631,19 @@ export class ExportComponent {
     return this.attemptEntries()
       .map((e) => this.questionsService.getById(e.questionId))
       .filter((q): q is Question => !!q);
+  });
+
+  /** A question counts as disregarded when it is marked now, or was marked
+   * in the mock exam it is exported from. */
+  private isDisregardedHere(q: Question): boolean {
+    return isDisregarded(q) || (this.source() === 'attempts' && !!this.entryById().get(q.id)?.excluded);
+  }
+
+  protected readonly disregardedInSource = computed(() => this.sourcePool().filter((q) => this.isDisregardedHere(q)).length);
+
+  protected readonly pool = computed<Question[]>(() => {
+    const pool = this.sourcePool();
+    return this.includeDisregarded() ? pool : pool.filter((q) => !this.isDisregardedHere(q));
   });
 
   /** Pool narrowed by the status select (wrong / flagged / starred). */
@@ -723,6 +750,11 @@ export class ExportComponent {
 
   setAttemptFilter(value: AttemptQuestionFilter): void {
     this.attemptFilter.set(value);
+    this.resetDownstream();
+  }
+
+  setIncludeDisregarded(value: boolean): void {
+    this.includeDisregarded.set(value);
     this.resetDownstream();
   }
 
@@ -869,7 +901,7 @@ export class ExportComponent {
 
   /** Readable label for the file's tooltip: domain and part. */
   fileLabel(f: ExportFileGroup): string {
-    const domain = f.domain ?? this.i18n.t('exportPage.allDomainsFile');
+    const domain = f.domain ?? this.i18n.tt('exportPage.allDomainsFile', this.studyTrack());
     return f.totalParts > 1 ? `${domain} · ${f.part}/${f.totalParts}` : domain;
   }
 

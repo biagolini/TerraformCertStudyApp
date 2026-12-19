@@ -4,7 +4,7 @@
 
 aws_region         = "us-east-1"
 aws_profile        = "your-aws-profile"
-domain_name        = "cert.yourdomain.com"
+domain_name        = "studium.yourdomain.com"
 hosted_zone_name   = "yourdomain.com"
 cognito_user_email = "user@example.com"
 cognito_user_name  = "Your Name"

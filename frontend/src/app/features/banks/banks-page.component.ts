@@ -31,7 +31,7 @@ interface BankCard {
       <header class="ui-page-head">
         <div>
           <h2>{{ i18n.t('banks.title') }}</h2>
-          <p>{{ i18n.t('banks.subtitle') }}</p>
+          <p>{{ i18n.tt('banks.subtitle', studyTrack()) }}</p>
         </div>
         <div class="ui-actions">
           <app-bank-sort-menu />
@@ -55,7 +55,7 @@ interface BankCard {
           <a class="ui-card ui-card-hover all-card" [routerLink]="allLink()">
             <div>
               <strong>{{ i18n.t('banks.allQuestions') }}</strong>
-              <p class="ui-muted">{{ i18n.t('banks.allQuestionsHint') }}</p>
+              <p class="ui-muted">{{ i18n.tt('banks.allQuestionsHint', studyTrack()) }}</p>
             </div>
             <span class="ui-chip">{{ i18n.t('banks.questionsN', { n: totalQuestions() }) }}</span>
           </a>
@@ -74,7 +74,7 @@ interface BankCard {
               </div>
             </header>
             @if (section.cards.length === 0) {
-              <p class="ui-muted author-empty">{{ i18n.t('banks.authorEmpty') }}</p>
+              <p class="ui-muted author-empty">{{ i18n.tt('banks.authorEmpty', studyTrack()) }}</p>
             } @else {
               <div class="ui-grid">
                 @for (card of section.cards; track card.bank.id) {
@@ -224,6 +224,8 @@ export class BanksPageComponent {
   private readonly packs = inject(PacksService);
   private readonly router = inject(Router);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly packId = input.required<string>();
 

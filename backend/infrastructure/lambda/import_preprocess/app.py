@@ -21,14 +21,20 @@ from urllib.parse import unquote
 import boto3
 from aws_xray_sdk.core import patch_all
 
+import exam_paper  # copied in from lambda/shared at build time
+
 patch_all()
 
 TABLE_NAME = os.environ["TABLE_NAME"]
 ASSETS_BUCKET_NAME = os.environ["ASSETS_BUCKET_NAME"]
+# Optional: the extraction Lambda reads an answer key with AI when code
+# finds no `NNN - L` blocks in it (see _read_key_with_ai).
+IMPORT_EXTRACT_LAMBDA_ARN = os.environ.get("IMPORT_EXTRACT_LAMBDA_ARN", "")
 
 dynamodb = boto3.resource("dynamodb")
 table = dynamodb.Table(TABLE_NAME)
 s3 = boto3.client("s3")
+lambda_client = boto3.client("lambda")
 
 # Matches a numbered Markdown heading like "#### 1. Question" (any heading
 # depth). The ground-truth export repeats this heading 3x per question —
@@ -77,6 +83,7 @@ def handler(event, context):
     job = json.loads(job_item["data"]) if isinstance(job_item.get("data"), str) else job_item["data"]
     pack_id = job["packId"]
     model_id = job.get("modelId")
+    paper_fields = {}
 
     try:
         raw_bytes = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
@@ -87,6 +94,8 @@ def handler(event, context):
             chunks = _chunk_markdown(raw_bytes.decode("utf-8", errors="replace"), job_id, {})
         elif ext in (".html", ".htm"):
             chunks = _chunk_html(raw_bytes.decode("utf-8", errors="replace"), job_id, {})
+        elif ext == ".pdf" and job.get("paperMode") == "exam-paper":
+            chunks, paper_fields = _chunk_exam_paper(raw_bytes, job, sub, job_id, key)
         elif ext == ".pdf":
             chunks = _chunk_pdf(raw_bytes, job_id)
         else:
@@ -95,7 +104,7 @@ def handler(event, context):
         if not chunks:
             raise ValueError("No questions were detected in the uploaded file")
 
-        _update_job(pk, job_id, status="EXTRACTING", totalQuestions=len(chunks))
+        _update_job(pk, job_id, status="EXTRACTING", totalQuestions=len(chunks), **paper_fields)
     except Exception as e:
         _update_job(pk, job_id, status="FAILED", error=str(e))
         raise
@@ -257,6 +266,177 @@ def _chunk_zip(zip_bytes, job_id):
             return _chunk_markdown(text, job_id, image_keys_by_basename)
         text = zf.read(html_name).decode("utf-8", errors="replace")
         return _chunk_html(text, job_id, image_keys_by_basename)
+
+
+def _open_pdf(pdf_bytes):
+    import fitz  # PyMuPDF
+
+    return fitz.open(stream=pdf_bytes, filetype="pdf")
+
+
+def _page_lines(page):
+    """Printed lines with their left and right edges, in content order.
+    The edges are what exam_paper.reflow needs to rebuild paragraphs."""
+    out = []
+    for block in page.get_text("dict")["blocks"]:
+        for line in block.get("lines", []):
+            text = "".join(span["text"] for span in line["spans"])
+            if text.strip():
+                out.append({"t": text, "x0": line["bbox"][0], "x1": line["bbox"][2]})
+    return out
+
+
+def _copy_to_sources(upload_key, sub, job_id, filename):
+    """Keeps the PDF the questions link to. uploads/ expires after 2 days;
+    sources/ has no expiry and is deleted with the bank, the container or
+    an import job that never produced a question (lambda/data/app.py)."""
+    s3.copy_object(
+        Bucket=ASSETS_BUCKET_NAME,
+        CopySource={"Bucket": ASSETS_BUCKET_NAME, "Key": upload_key},
+        Key=f"sources/{sub}/{job_id}/{filename}",
+    )
+    return f"source/{job_id}/{filename}"
+
+
+def _read_key_with_ai(job, sub, job_id, key_text):
+    """Fallback when code finds no `NNN - L` blocks in a key (another
+    board's layout). import-extract owns the Bedrock call, usage record and
+    budget check; this only hands it the key text. Answers read this way
+    are flagged for the reviewer (exam_paper.apply_answer)."""
+    if not IMPORT_EXTRACT_LAMBDA_ARN or not key_text.strip():
+        return []
+    response = lambda_client.invoke(
+        FunctionName=IMPORT_EXTRACT_LAMBDA_ARN,
+        InvocationType="RequestResponse",
+        Payload=json.dumps({
+            "mode": "answer-key", "jobId": job_id, "sub": sub, "packId": job["packId"],
+            "modelId": job.get("modelId"), "keyText": key_text[:60000],
+        }).encode("utf-8"),
+    )
+    if response.get("FunctionError"):
+        return []
+    result = json.loads(response["Payload"].read() or b"{}")
+    return result.get("blocks") or []
+
+
+def _chunk_exam_paper(pdf_bytes, job, sub, job_id, upload_key):
+    """Official exam paper, with its answer key in the same PDF or in
+    separate PDFs. The key is read FIRST: it gives the version and the
+    number of questions, which then bounds the split of the paper (an
+    essay or case study after the last question is never glued to it).
+    Questions come from the text layer with paragraphs rebuilt from line
+    geometry; answers are matched by question number in code. The original
+    PDFs are kept so each question links to its page. See
+    docs/question-import-pipeline.md."""
+    hint = job.get("versionHint") or {}
+    layout = job.get("paperLayout") or "separate"
+    doc = _open_pdf(pdf_bytes)
+    plain = [doc[i].get_text() for i in range(doc.page_count)]
+    paper_file = _copy_to_sources(upload_key, sub, job_id, "paper.pdf")
+
+    # 1. Answer keys.
+    key_sources = []  # (kind, filename, fileKey, sorted page texts, page numbers in that file)
+    paper_pages = list(range(doc.page_count))
+    if layout == "combined":
+        key_pages = exam_paper.find_key_pages(plain)
+        paper_pages = [i for i in paper_pages if i not in key_pages]
+        if key_pages:
+            key_sources.append((job.get("combinedKeyKind") or "final", job.get("filename"), paper_file,
+                                [doc[i].get_text(sort=True) for i in key_pages], [i + 1 for i in key_pages]))
+    elif layout == "separate":
+        for i, upload in enumerate(job.get("answerKeyUploads") or []):
+            body = s3.get_object(Bucket=ASSETS_BUCKET_NAME, Key=upload["uploadKey"])["Body"].read()
+            kdoc = _open_pdf(body)
+            file_key = _copy_to_sources(upload["uploadKey"], sub, job_id, f"key-{i + 1}.pdf")
+            key_sources.append((upload.get("kind") or "final", upload.get("filename"), file_key,
+                                [kdoc[j].get_text(sort=True) for j in range(kdoc.page_count)], list(range(1, kdoc.page_count + 1))))
+
+    keys = []
+    for kind, filename, file_key, texts, page_numbers in key_sources:
+        blocks = exam_paper.parse_answer_key(texts)
+        read_by = "code"
+        if not blocks:
+            blocks = _read_key_with_ai(job, sub, job_id, "\n\n".join(texts))
+            read_by = "ai"
+        for b in blocks:
+            # Block pages count within the key pages; map back to the file.
+            idx = (b.get("page") or 1) - 1
+            b["page"] = page_numbers[idx] if 0 <= idx < len(page_numbers) else None
+        keys.append({"kind": kind, "filename": filename, "fileKey": file_key, "blocks": blocks, "readBy": read_by})
+
+    booklet_hint = (hint.get("booklet") or "").strip().upper() or None
+    type_hint = hint.get("type") if isinstance(hint.get("type"), int) else None
+    position_hint = (hint.get("position") or "").strip() or None
+    cover_booklet, cover_type = exam_paper.detect_version([plain[i] for i in paper_pages])
+    booklet = booklet_hint or (None if position_hint else cover_booklet)
+    version_type = type_hint if type_hint is not None else cover_type
+
+    versions = {}
+    for k in keys:
+        for b in k["blocks"]:
+            versions.setdefault(exam_paper.version_id(b), {"id": exam_paper.version_id(b), "code": b.get("code"), "name": b.get("name"), "type": b.get("type")})
+    chosen = None
+    for k in keys:
+        block = exam_paper.choose_block(k["blocks"], booklet, version_type, position_hint)
+        if block:
+            chosen = exam_paper.version_id(block)
+            break
+    merged = exam_paper.merge_answers(keys, chosen) if chosen else {}
+
+    # 2. Paper, bounded by the count the student typed or the key gave.
+    expected = hint.get("questionCount") if isinstance(hint.get("questionCount"), int) and hint["questionCount"] > 0 else None
+    expected = expected or (max(merged) if merged else None)
+    paper = exam_paper.split_paper([_page_lines(doc[i]) for i in paper_pages], expected=expected)
+    if not paper["questions"]:
+        raise ValueError("No numbered questions (1., 2., ...) were found in the PDF text. A scanned paper has no text layer and cannot be imported this way.")
+    page_map = [i + 1 for i in paper_pages]  # split_paper pages are positions in paper_pages
+    numbers = [q["number"] for q in paper["questions"]]
+    warnings = list(paper["warnings"])
+    if key_sources:
+        warnings += exam_paper.reconcile_flags(numbers, merged) if chosen else ["version-not-found"]
+        if not versions:
+            warnings.append("key-unreadable")
+    elif layout == "combined":
+        warnings.append("key-pages-not-found")
+
+    shared_keys = {}
+    chunks = []
+    for i, q in enumerate(paper["questions"]):
+        text_key = f"scratch/{job_id}/chunks/{i:04d}.txt"
+        s3.put_object(Bucket=ASSETS_BUCKET_NAME, Key=text_key, Body=q["text"].encode("utf-8"))
+        shared_key = None
+        if q["sharedText"]:
+            shared_key = shared_keys.get(q["sharedText"])
+            if not shared_key:
+                shared_key = f"scratch/{job_id}/shared/{len(shared_keys):03d}.txt"
+                s3.put_object(Bucket=ASSETS_BUCKET_NAME, Key=shared_key, Body=q["sharedText"].encode("utf-8"))
+                shared_keys[q["sharedText"]] = shared_key
+        chunks.append({
+            "index": i,
+            "kind": "paper",
+            "textKey": text_key,
+            "sharedTextKey": shared_key,
+            "number": q["number"],
+            "page": page_map[q["page"] - 1] if 0 < q["page"] <= len(page_map) else q["page"],
+            "flags": q["flags"],
+            "paperFile": paper_file,
+            # The official answer travels with the chunk so the extraction
+            # Lambda sets it in code; the model is never asked for it.
+            "answer": merged.get(q["number"]) if chosen else None,
+            "hasKey": bool(chosen),
+        })
+
+    fields = {
+        "paperFile": paper_file,
+        "paperVersion": {"booklet": cover_booklet, "type": cover_type},
+        "answerKey": {
+            "keys": keys,
+            "versions": sorted(versions.values(), key=lambda v: (v["code"] or "", v["type"] or 0)),
+            "appliedVersion": chosen,
+            "warnings": warnings,
+        },
+    }
+    return chunks, fields
 
 
 def _chunk_pdf(pdf_bytes, job_id):

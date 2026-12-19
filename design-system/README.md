@@ -1,4 +1,4 @@
-# Cert Study Assistant — design system
+# Studium design system
 
 Hand-authored HTML mirroring the real tokens and component CSS from
 `frontend/src/styles/_variables.scss` and the components under
@@ -10,7 +10,7 @@ Published at claude.ai/design via the `DesignSync` tool. To update: edit the
 files here, then re-run the sync (list the project, finalize a plan covering
 the changed paths, write the files). The project's URL and id are never
 committed (this repo is public): find it with `DesignSync` → `list_projects`
-by its name, "Cert Study Assistant".
+by its name, "Cert Study Assistant" (the project kept the app's former name).
 
 For full-screen mockups and exploration (not token-level, not kept in sync
 automatically) use the `/design` skill instead — that publishes a separate,

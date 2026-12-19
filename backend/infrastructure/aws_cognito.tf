@@ -26,7 +26,7 @@ resource "aws_cognito_user_pool" "main" {
 
   admin_create_user_config {
     invite_message_template {
-      email_subject = "Cert Study Assistant — Your temporary credentials"
+      email_subject = "Studium — Your temporary credentials"
       email_message = file("${path.module}/templates/cognito-invite/email.html")
       sms_message   = "Your credentials — Username: {username}, Password: {####}"
     }
@@ -34,7 +34,7 @@ resource "aws_cognito_user_pool" "main" {
 
   verification_message_template {
     default_email_option = "CONFIRM_WITH_CODE"
-    email_subject        = "Cert Study Assistant — Verify your email"
+    email_subject        = "Studium — Verify your email"
     email_message        = file("${path.module}/templates/cognito-verify/email.html")
   }
 

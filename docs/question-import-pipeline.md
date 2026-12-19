@@ -116,7 +116,7 @@ flowchart TD
     F --> G["states:StartExecution\n(study-import-exam, Phase 1)"]
 
     G --> H["import-preprocess\nsplit into per-question chunks (no AI)"]
-    H --> I{"Map state\nMaxConcurrency 4"}
+    H --> I{"Map state\nMaxConcurrency 3"}
     I --> J["import-extract (per chunk)\nBedrock Converse + forced tool-use, structure only"]
     J --> K["PutItem study-import-drafts\n+ atomic ADD processedCount"]
     K --> M["import-finalize (phase=extract)"]
@@ -138,6 +138,99 @@ flowchart TD
     Z --> O["Frontend polls GET /data/imports\nevery ~15s while EXTRACTING or GENERATING"]
     O --> P["StorageService.refresh()\non terminal SUCCEEDED/PARTIAL"]
 ```
+
+## Exam paper and answer key as separate PDFs (design, awaiting approval)
+
+Status: implemented, awaiting the first deploy. One change from the design below: the version is chosen on the review screen, not at upload. The pipeline applies the version printed on the paper's cover when the key has it; the review screen shows the applied version with a selector to change it, and shows a warning when none could be chosen. It extends this pipeline for public-exam papers, which usually come as two PDFs: the exam paper (questions only) and an answer key published separately, often covering many positions and several versions of the same paper. See `docs/study-tracks.md` for the concurso track this belongs to.
+
+### What the sample papers showed
+
+A local study of seven sample papers from one exam board (kept under the gitignored `.temp/`, never committed) gave the facts this design rests on:
+
+- Every paper and every answer key has a real text layer; none is a scanned image. Questions are numbered `N.` with alternatives `(A)` to `(E)`, and a deterministic split found all 50 questions and all 250 alternatives of the paper tested.
+- The text layer breaks what is not prose: in that paper 7 of 250 alternatives lost their fractions (`1/2` came out as `1 (C) 2`) and two formulas were flattened. Figures are not in the text at all.
+- An answer key is a list of `NNN - L` per position (`Cargo ou opção A08 - BIÓLOGO`) and version (`Tipo gabarito 1`). One key file held 44 positions. The paper names its own booklet and type on its cover (`Caderno de Prova 'A08', Tipo 001`), so code picked the right block and all 50 answers without any model call.
+- Amazon Bedrock Data Automation (standard output, about USD 0.01 per page, 24 s for 13 pages) returned the same text with the same broken fractions, rendered one question as a table, returned no figure crops without a custom project, and does not know what a question or an answer is. It added cost and a new service without fixing the problem the text layer has. It is not used; it stays an option for scanned papers, which none of the samples were.
+
+### Approach: text extraction plus the original PDF one click away
+
+Questions are extracted from the text layer, and the original PDF travels with every question. When the text cannot carry something (a figure, a formula, a table), the student opens the source page instead of trusting a model's reconstruction of it. This keeps extraction cheap and predictable, and it answers the most common failure honestly instead of hiding it.
+
+The four problems stay separate, each with its own step and tests:
+
+1. **Classify each file** as paper or answer key. The student says which is which at upload; code checks it (a key is mostly `NNN - L` lines) and warns on a mismatch.
+2. **Extract questions from the paper.** `import-preprocess` reads the text per page with PyMuPDF (already a dependency), removes download-site watermarks and running headers by pattern, splits at question numbers, attaches shared base texts ("Para responder às questões 1 a 12, considere o texto abaixo") to every question they cover, skips essay prompts, and records each question's first page. `import-extract` then structures each chunk from text only (no page images), which costs far less than the vision call used for quiz-results exports.
+3. **Extract the answer list from the key.** Deterministic parsing of `NNN - L` blocks by position and version, with annulled markers (`*`, `X`, `Anulada`) mapped to an annulled status. A model is used only when the parser finds no block, and then its result is marked inferred.
+4. **Reconcile in code** (see below), never in the model.
+
+Every draft that looks damaged is flagged for review with "Check against the PDF": an alternative that is empty, only digits, or holds a stray letter marker; a stem that mentions a figure, graph, table or "abaixo" with nothing after it; a question whose alternative count differs from its neighbors. The model is not asked to repair these.
+
+### Versions (cadernos, tipos)
+
+The student picks the paper's version on the review screen, from the versions found in the key (booklet or position code plus type). Code applies the version printed on the paper's cover first; the student confirms it or picks another. Choosing at review instead of at upload avoids reading the key in the browser or in the data Lambda (PyMuPDF lives only in `import-preprocess`), and the reviewer sees the applied answers right away. A key with no readable blocks leaves every answer for the reviewer to mark. One import job holds one paper and one or more keys, so a key can never be attached to a different paper. When the paper's question count, numbering or version does not match the chosen block, every draft is flagged instead of guessing.
+
+Several keys for the same paper (preliminary, final, rectified) are kept, and the student sets which kind each one is. The most authoritative one wins (rectified, then final, then preliminary); an answer that changed between keys sets `status: 'answer-changed'`, and one annulled in the winning key sets `status: 'annulled'`.
+
+### Provenance on each question
+
+New optional fields inside the question JSON (no schema change), set only by this import:
+
+| Field | Meaning |
+|---|---|
+| `source.paperKey`, `source.paperPage` | asset key of the stored paper PDF and the 1-based page the question starts on |
+| `source.answerKeyKey`, `source.answerKeyPage` | asset key of the key PDF that decided the answer, and its page |
+| `source.version` | the version the student confirmed (for example `A08 / tipo 1`) |
+| `source.answerKeyKind` | `preliminary`, `final` or `rectified` |
+| `answerSource` | `official-key` when reconciliation found the answer, `inferred` when a model guessed it (never shown as official), `student` once the student confirms it |
+
+### Storing and opening the PDFs
+
+Uploads live today under `uploads/`, which the lifecycle rule deletes after 2 days. Papers and keys that questions link to move, on promotion, to a permanent prefix `sources/{sub}/{jobId}/` in the same private bucket, reachable only through presigned URLs like every other asset. Deleting the bank or the container deletes the prefix with it, the same cascade images use, and AWS Backup already covers the bucket. A paper plus its key is a few MB, so storage is a negligible cost.
+
+The question viewer, the quiz runner (after the answer is shown) and the import review screen get "Open original question" and "Open answer key" links. The browser fetches the PDF once through a presigned GET, keeps it as a Blob in memory for the session (one copy per file, shared by every question of that paper, the same idea `ImageAssetService` uses for images), and opens it from a `blob:` URL with `#page=N`. Chrome, Edge and Firefox open on that page; Safari, especially on iPhone, may ignore the page number and open at the start, so the link also shows "page N".
+
+Fetching is lazy: the first click downloads, later clicks reuse memory. A mock exam prefetches in the background the PDFs of the questions it drew, so the first click during the exam is instant. Nothing is downloaded at login, because a student with many banks would otherwise pull every paper on every visit, which costs mobile data for files that are mostly never opened. Even without the cache the AWS cost would be tiny (an S3 GET plus about 1 MB of transfer per open); the cache is for speed, not cost.
+
+### Human in the loop
+
+Nothing changes in the promotion rule: every draft, flagged or not, is reviewed by the student before it becomes a question. The review screen shows the PDF link next to each draft and lists flagged drafts first.
+
+### Test plan
+
+Unit tests (Python, with fixtures built from made-up text, never from the real papers): splitting by question number, shared base texts, essay skip, watermark removal, damage flags, key-block parsing by position and version, annulled markers, choice of the winning key, reconciliation with matching and mismatched counts, numbering and versions. Frontend tests: the Blob cache (one fetch per file, reuse, release), the link URL with `#page`, and the review flags. Manual: the seven sample papers end to end, with the result compared to the keys.
+
+### Upload screen and processing order (second version)
+
+The first version asked for the key only after a PDF was chosen and needed a separate "Process selected" step, and its stems kept every printed line break. The upload form of a public-exam bank is now one numbered form:
+
+1. **How the material comes**: paper and key in one PDF (default), separate files, paper only (answers marked at review), or another format (the regular import).
+2. **Files**: the PDF, plus the key PDFs (with their kind) when separate, or the kind of the key inside a combined PDF.
+3. **Paper version, optional**: booklet or position code, type, position (cargo) and number of questions. Blank fields are detected from the cover and the key.
+4. **Upload and process**: one button; the job starts right away.
+
+`import-preprocess` then works in this order:
+
+1. **Answer key first.** In a combined PDF, the pages dense with `NNN - L` entries are the key and the rest is the paper (`find_key_pages`). Code parses the key; when it finds no answer list at all (another board's layout), import-extract reads the key text with the model (`mode: "answer-key"`, forced tool use, usage and budget recorded as `importAnswerKey`), the result is checked again in code, and every answer applied from it carries the `answer-read-by-ai` flag and `source.answerReadBy: "ai"`. The version is chosen from what the student typed (code, type, or the position name), else from the cover.
+2. **Paper, bounded by the key.** The number of questions typed by the student, else the last number of the chosen key block, bounds the split, so an essay or case study after the last question is never glued to it.
+3. **Paragraphs rebuilt from line geometry.** Lines come from PyMuPDF `get_text("dict")` with their left and right edges. `exam_paper.reflow` joins a line to the one before it unless it starts a question, an alternative or a numbered item, is indented, or the line before it ends a sentence well short of the column edge; a lone "Atenção:" joins the instruction after it. Base texts keep their paragraphs, separated by a blank line.
+
+### Where the code lives
+
+- `lambda/shared/exam_paper.py`: splitting, cleaning, damage flags, key parsing, version choice, merging several keys and applying an answer, all pure functions with unit tests (`test_exam_paper.py`). Copied into `import_preprocess`, `import_extract` and `data` at build time.
+- `import_preprocess/app.py` `_chunk_exam_paper`: reads page text with PyMuPDF (`get_text()` for the paper, `get_text(sort=True)` for keys, whose grid layout otherwise lists every header before any answer), copies the paper and keys to `sources/`, stores the parsed keys on the job, and attaches the official answer to each chunk.
+- `import_extract/prompt.py` `EXAM_PAPER_SYSTEM_PROMPT` and `app.py` `_paper_fields`: the model structures the question text only and marks no answer; code prepends the shared base text, applies the answer and adds flags. The certification prompt is unchanged.
+- `data/app.py`: `POST .../answer-keys`, `POST .../answer-key/apply`, promotion carrying `source`/`status`/`answerSource` (also in `import_explain`), a promotion rule that waits for an answer (`_promotable`), and the `sources/` cleanup.
+- Frontend: the answer-key section of `import-exam.component.ts` (public-exam containers, PDF files), the version panel and paper flags on the review screen, `SourcePdfService` and `<app-source-links>`.
+
+Second run, one set at a time with the new upload form and processing order: 370 of 370 questions with 5 alternatives each, 370 of 370 answers equal to the key, no base text starting mid-sentence and no paragraph left broken by printed line breaks except inside tables and numbered items. Set 03 was imported as one combined PDF (paper plus key), set 04 with its key rewritten in a layout the code does not parse, which sent it to the AI fallback: 40 of 40 answers read correctly, each flagged for a check. First run, before these changes, (papers not committed): 370 of 370 questions extracted with 5 alternatives each, the cover version found in the key for every paper (keys with 1 to 51 positions), 370 of 370 answers equal to the key, 367 stems at least 90% identical to the PDF text (the other 3 have a figure), and 47 questions flagged for a check against the PDF. About 1,000 tokens of model output per question with Nova Pro, roughly USD 1 for the 370. The first run also showed two fixes, now in code: the model sometimes copied the alternatives into a lead-in stem (`strip_alternatives_from_stem`), and the word "abaixo" made the figure flag fire on a quarter of the questions.
+
+Known limits: processing many papers at the same moment hits the Bedrock rate limit (7 papers at once, 28 parallel calls, left 129 of 370 questions failed with `ThrottlingException` in the first version; extraction now retries up to 7 times with a 30 s cap and the Map runs 3 questions at a time), so still prefer one or two papers at a time; tables are joined into one paragraph and keep the PDF link as their real source; a word split at a real compound hyphen at the end of a line loses the hyphen; a paper without a cover booklet code needs the reviewer to pick the version when the key has several; scanned papers (no text layer) are rejected with a message; "Refine with AI" still uses the certification review agent until the concurso prompts (phase D in `docs/study-tracks.md`) exist, so "Save as is" is the right choice for papers for now.
+
+### Rejected alternatives
+
+- **Amazon Bedrock Data Automation**: see the findings above; more cost, a new service, same text defects.
+- **Vision extraction of every page** (the current PDF path): reads fractions and figures better, but sends whole page images to the model for every question (more tokens and a slower call, not measured here) and still cannot store a figure inside the text; the PDF link covers that case for every question at no extra model cost.
+- **Downloading every PDF at login**: wastes data and time for files that are rarely opened.
 
 ## Related docs
 

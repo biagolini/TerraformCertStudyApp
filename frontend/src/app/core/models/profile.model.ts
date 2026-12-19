@@ -1,4 +1,5 @@
 import { ProviderCategory } from './pack.model';
+import { StudyTrack } from './study-track.model';
 
 /** Where a certification sits in the student's journey. */
 export type CertTrackStatus = 'backlog' | 'in-progress' | 'earned';
@@ -37,6 +38,11 @@ export interface StudentProfile {
   tracks: Record<string, CertTrackEntry>;
   /** Default for the mock-exam "use accommodation" toggle (e.g. ESL +30 min). */
   useAccommodationByDefault: boolean;
+  /** What the student prepares for; the default track of new containers and
+   * of the Home catalog. Unset = not chosen yet (read as 'certification'
+   * everywhere except the first-login goal chooser). Not to be confused
+   * with `tracks` above, the per-certification status tracker. */
+  studyGoal?: StudyTrack;
   updatedAt: number;
 }
 

@@ -17,6 +17,8 @@ export interface AttemptQuestionEntry {
   wrong: boolean;
   /** Marked for review in at least one of the chosen attempts. */
   flagged: boolean;
+  /** Marked as not counting in at least one of the chosen attempts. */
+  excluded?: boolean;
   /** Every answer given to it across the chosen attempts, oldest first. */
   answers: { attemptId: string; at: number; selected: string[]; score: number }[];
 }
@@ -72,6 +74,7 @@ export function collectAttemptQuestions(attempts: readonly QuizAttempt[], option
       entry.wrong ||= isWrongScore(score);
       // Rows saved before the flag existed have no value: not flagged.
       entry.flagged ||= a.markedForReview === true;
+      entry.excluded ||= a.excluded === true;
       // Letters as in the bank, not as shown in a shuffled attempt.
       const selected = toSourceLetters(a.selected, a.alternativesSnapshot ?? []);
       entry.answers.push({ attemptId: attempt.id, at: attempt.finishedAt ?? attempt.startedAt, selected, score });

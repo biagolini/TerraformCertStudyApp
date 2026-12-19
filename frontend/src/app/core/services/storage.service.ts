@@ -8,7 +8,8 @@ import { StudentProfile } from '../models/profile.model';
 import { Script } from '../models/script.model';
 import { ChatSession } from '../models/chat.model';
 import { QuizAttempt } from '../models/quiz-attempt.model';
-import { AppSettings, DEFAULT_SETTINGS } from '../models/settings.model';
+import { AppSettings, DEFAULT_SETTINGS, resolveNoteDeletion } from '../models/settings.model';
+import { planPackDeletion, withoutPack } from '../utils/note-scope.util';
 import { environment } from '../../../environments/environment';
 
 interface ApiData {
@@ -143,6 +144,13 @@ export class StorageService {
     this.diffAndSync('questions', previous, questions, (id) => `${this.apiUrl}/data/questions/${id}`, () => this._questions());
   }
 
+  /** Swaps one question in the local copy without pushing it: used after the
+   * server already stored a correction, so the next diff sees it as unchanged
+   * and does not write it a second time. */
+  replaceQuestionLocal(question: Question): void {
+    this._questions.set(this._questions().map((q) => (q.id === question.id ? question : q)));
+  }
+
   clearQuestions(): void {
     const previous = this._questions();
     this._questions.set([]);
@@ -200,13 +208,28 @@ export class StorageService {
 
   /** Drops everything that belongs to a deleted certification from the local
    * copy. The backend's DELETE /data/packs/{id} cascades on its own, so
-   * nothing here is pushed. */
+   * nothing here is pushed. Must run while the certification is still in the
+   * local list. Notes follow the user's deletion settings exactly as the
+   * Lambda does (planPackDeletion): some are deleted, the rest only lose
+   * their link to this certification. */
   purgePackLocal(packId: string): void {
+    const plan = planPackDeletion(
+      this._notes(),
+      packId,
+      new Set(this._packs().map((p) => p.id)),
+      resolveNoteDeletion(this._settings().noteDeletion),
+    );
+    const deleted = new Set(plan.deleteIds);
+    const unlinked = new Set(plan.unlinkIds);
     this._banks.set(this._banks().filter((b) => b.packId !== packId));
     this._questions.set(this._questions().filter((q) => q.packId !== packId));
     this._scripts.set(this._scripts().filter((s) => s.packId !== packId));
     this._chats.set(this._chats().filter((c) => c.packId !== packId));
-    this._notes.set(this._notes().filter((n) => n.packId !== packId));
+    this._notes.set(
+      this._notes()
+        .filter((n) => !deleted.has(n.id))
+        .map((n) => (unlinked.has(n.id) ? { ...n, scope: withoutPack(n.scope, packId) } : n)),
+    );
   }
 
   /** Same idea as purgePackLocal, for DELETE /data/banks/{id}, which cascades to the bank's questions. */

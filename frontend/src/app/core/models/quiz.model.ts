@@ -17,6 +17,9 @@ export interface QuizSettings {
   bankIds?: string[];
 }
 
+/** How "Suggest correction" asks the exam to count a question whose text just changed. */
+export type ScoreOverride = 'correct' | 'incorrect' | 'unanswered';
+
 export interface QuizAnswer {
   selected: string[];
   checked: boolean;
@@ -26,6 +29,8 @@ export interface QuizAnswer {
   score: number;
   /** epoch ms of the last selection change — powers the "score if stopped at time limit" replay. */
   answeredAt?: number;
+  /** Set when the student corrected the question mid-exam and chose how it counts; wins over grading by letters. */
+  scoreOverride?: ScoreOverride;
 }
 
 export const DEFAULT_QUIZ_SETTINGS: Omit<QuizSettings, 'domains'> = {

@@ -1,7 +1,9 @@
-# Cert Study Assistant — project instructions
+# Studium — project instructions
 
-AI-powered study app for IT certification exams (AWS, Anthropic CCAF, and
-others). Paste an exam question, get a structured Markdown review via Amazon
+AI-powered study app for IT certification exams and public-service exams
+(civil service and other public selection exams, in any country). Formerly called Cert Study Assistant; the
+repository, the resource prefix `study` and other internal identifiers keep
+their names (see `docs/study-tracks.md`, section 9). Paste an exam question, get a structured Markdown review via Amazon
 Bedrock (streamed token-by-token); paste a lesson transcript, get a layered
 summary; or hold an open tutor chat. Angular 21 SPA on CloudFront/S3, Cognito
 auth, Python Lambdas behind API Gateway (chat/review streaming, data CRUD,
@@ -52,10 +54,28 @@ why it matters, and what you recommend, then suggest going ahead with the
 improvement. Don't fix unrelated things silently, and don't stay silent
 about them either.
 
+## Personal use, cost first, and reporting decisions
+
+This application is for personal use. Expect fewer than 3 users in total, and
+expect it to sit unused for days at a time. So:
+
+- **Cost comes first.** When the instructions do not settle a choice, prefer
+  the cheapest option that works. Serverless, pay-per-use services and other
+  low-cost options are always preferred over anything with a standing hourly
+  charge (always-on instances, provisioned capacity, NAT gateways, and the like).
+  Do not add scale, redundancy or high-availability machinery for a load this
+  small.
+- **You may decide.** When something is not specified, do not stop to ask:
+  take the decision, using the cost priority above and the project conventions.
+  Ask only when the choice is hard to reverse or changes what the user gets.
+- **Always report decisions.** At the end of every task, tell the user each
+  decision you made and why (what you chose, what you rejected, and the
+  reason, including cost when it mattered). A task with no decisions says so.
+
 ## Never commit a real domain
 
 `docs/architecture.md`, `README.md`, and `variables.tf` descriptions use a
-masked placeholder (`cert.yourdomain.com` / `yourdomain.com`) for the
+masked placeholder (`studium.yourdomain.com` / `yourdomain.com`) for the
 CloudFront custom domain — never the actual production hostname. The real
 value lives only in `terraform.tfvars` (gitignored). If you ever need to
 reference the live domain in a commit, doc, or design-system file, mask it
@@ -78,7 +98,7 @@ backend/
   environments/production/  Module instantiation + backend config
 frontend/                 Angular 21 SPA
   src/app/core/            Models, services (auth/storage/bedrock/etc.), guards, utils
-  src/app/features/        Global pages: home, profile, settings, costs, backup, login.
+  src/app/features/        Global pages: home, profile, settings, costs, backup, notes (/notes), login.
                             Certification workspace (/exam/:packId, workspace/)
                             tabs: banks, questions, import-exam, import-review,
                             quiz, performance, notes, transcripts, chat, export.
@@ -210,31 +230,30 @@ or `Readme.md`, in every folder.
 
 ## Git workflow
 
-`main` is protected by a GitHub ruleset: no direct pushes, no force pushes,
-no deletion. Changes reach `main` only through a pull request, merged with
-squash, so each PR lands as a single commit.
+Work directly on `main`. No feature branches and no pull requests unless the
+user asks: one person works on this repository, and reverting a few commits is
+the recovery plan. That makes small, focused commits matter, so prefer several
+of them over one large one.
 
-- **One branch per change**, created from an up-to-date `main` (or stacked on the unmerged branch
-  it depends on, see `.kiro/steering/git-branches.md`) and named
-  after the commit type: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`,
-  `refactor/<topic>`, `chore/<topic>`, `test/<topic>` (kebab-case, short).
-  Never commit on `main`.
-- **Commit locally as often as useful.** Small checkpoint commits are fine
-  (they make mistakes easy to undo); they are squashed when the PR is
-  merged. Do not rewrite history that was already pushed.
-- **Never push and never merge.** Pushing is done by the user with their
+- **Commit on `main`** as soon as a change is verified. Stage only the files
+  that belong to the change, never `git add .`, and flag any file that may
+  contain secrets before including it.
+- **Never push** unless the user asks. Pushing is done by the user with their
   own credentials (hardware-key MFA). Do not push through the `gh` token, a
-  credential helper, or any other route, and do not run `gh pr merge`.
-- **Consolidating:** when the user asks for it, make sure the branch is
-  verified and the working tree clean, propose the PR title (it becomes the
-  squashed commit on `main`, so it follows the commit-message rules below)
-  and a short description, and ask the user to push the branch. Once it is
-  on GitHub, open the PR with `gh pr create` if the user asks; the user
-  reviews and merges it.
+  credential helper, or any other route. If a push is rejected by the GitHub
+  ruleset on `main` (it blocks direct pushes today), say so and let the user
+  decide; never work around it.
+- Prefer a new commit over `--amend`. Never use destructive git commands
+  (`reset --hard`, `push --force`, `clean -f`, `branch -D`) without explicit
+  approval, and do not rewrite history that was already pushed.
+- Leave git config and hooks untouched (no `--no-verify` unless asked).
+- Before a `terraform apply` that deploys the frontend, check `git status`:
+  the working tree is what gets built, so commit or mention anything
+  uncommitted first.
 
 ### Commit messages
 
-These rules apply to commit messages and to PR titles alike. The convention
+These rules apply to commit messages (and to a PR title, if the user asks for a PR). The convention
 lives in `.vscode/settings.json`
 (`github.copilot.chat.commitMessageGeneration.instructions`) — this is the
 same rule; if one changes, update the other.

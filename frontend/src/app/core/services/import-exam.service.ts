@@ -1,6 +1,6 @@
 import { Injectable, effect, inject, signal } from '@angular/core';
 import { environment } from '../../../environments/environment';
-import { ImportJob, isImportJobRunning } from '../models/import-job.model';
+import { AnswerKeyKind, ImportJob, PaperLayout, PaperVersionHint, isImportJobRunning } from '../models/import-job.model';
 import { AuthService } from './auth.service';
 import { SettingsService } from './settings.service';
 import { StorageService } from './storage.service';
@@ -72,13 +72,32 @@ export class ImportExamService {
     bankId: string,
     file: File,
     expectedQuestions?: number,
+    examPaper?: {
+      layout: Exclude<PaperLayout, 'other'>;
+      answerKeys: { file: File; kind: AnswerKeyKind }[];
+      combinedKeyKind: AnswerKeyKind;
+      versionHint: PaperVersionHint;
+    },
   ): Promise<{ jobId: string } | { error: string }> {
     try {
       const token = await this.auth.getValidToken();
       const createRes = await fetch(`${this.apiUrl}/data/imports`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ packId, bankId, filename: file.name, expectedQuestions: expectedQuestions ?? null }),
+        body: JSON.stringify({
+          packId,
+          bankId,
+          filename: file.name,
+          expectedQuestions: expectedQuestions ?? null,
+          ...(examPaper
+            ? {
+                paperMode: 'exam-paper',
+                paperLayout: examPaper.layout,
+                combinedKeyKind: examPaper.combinedKeyKind,
+                versionHint: examPaper.versionHint,
+              }
+            : {}),
+        }),
       });
       if (!createRes.ok) {
         const body = await createRes.json().catch(() => ({}) as { error?: string });
@@ -93,6 +112,27 @@ export class ImportExamService {
         );
       } finally {
         this.uploadProgressState.set(null);
+      }
+
+      // Answer keys belong to this job only, so a key can never be matched
+      // against a different paper. Each one is its own presigned PUT.
+      for (const key of examPaper?.answerKeys ?? []) {
+        const res = await fetch(`${this.apiUrl}/data/imports/${jobId}/answer-keys`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ filename: key.file.name, kind: key.kind }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}) as { error?: string });
+          return { error: body.error || 'Failed to add the answer key.' };
+        }
+        const { uploadUrl: keyUrl } = (await res.json()) as { uploadUrl: string };
+        this.uploadProgressState.set({ filename: key.file.name, pct: 0 });
+        try {
+          await this.putWithProgress(keyUrl, key.file, (pct) => this.uploadProgressState.set({ filename: key.file.name, pct }));
+        } finally {
+          this.uploadProgressState.set(null);
+        }
       }
 
       await fetch(`${this.apiUrl}/data/imports/${jobId}/confirm-upload`, {
@@ -149,6 +189,23 @@ export class ImportExamService {
   /** Presigned GET for the exact file the user uploaded — only works
    * within the uploads/ prefix's 2-day lifecycle window; past that the
    * backend returns a clear "no longer available" error instead. */
+  /** Applies another version of the job's answer key(s) to its drafts. */
+  async applyAnswerKeyVersion(jobId: string, versionId: string): Promise<{ job?: ImportJob; error?: string }> {
+    const token = await this.auth.getValidToken();
+    const res = await fetch(`${this.apiUrl}/data/imports/${jobId}/answer-key/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ versionId }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}) as { error?: string });
+      return { error: body.error || 'Failed to apply the answer key.' };
+    }
+    const job = (await res.json()) as ImportJob;
+    this.jobsState.update((jobs) => jobs.map((j) => (j.id === job.id ? job : j)));
+    return { job };
+  }
+
   async getOriginalFileUrl(jobId: string): Promise<{ url?: string; error?: string }> {
     const token = await this.auth.getValidToken();
     const res = await fetch(`${this.apiUrl}/data/imports/${jobId}/original-url`, {

@@ -29,7 +29,7 @@
     "ExtractQuestions": {
       "Type": "Map",
       "ItemsPath": "$.chunks",
-      "MaxConcurrency": 4,
+      "MaxConcurrency": 3,
       "ItemSelector": {
         "chunk.$": "$$.Map.Item.Value",
         "jobId.$": "$.jobId",

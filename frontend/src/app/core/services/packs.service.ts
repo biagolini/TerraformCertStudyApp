@@ -3,12 +3,12 @@ import {
   CertificationLevel,
   DEFAULT_PACK_COLOR,
   DEFAULT_PACK_NAME,
-  MAX_PACK_DOMAINS,
   Pack,
   PackDomain,
   ProviderCategory,
   isAcceptablePackColor,
 } from '../models/pack.model';
+import { StudyTrack, trackConfig, trackOf } from '../models/study-track.model';
 import { SettingsService } from './settings.service';
 import { StorageService } from './storage.service';
 
@@ -31,6 +31,12 @@ export interface PackDraft {
   officialUrl?: string;
   passingScorePercent?: number;
   catalogId?: string;
+  /** Unset on create = 'certification'; unset on update keeps the stored track. */
+  track?: StudyTrack;
+  examBoard?: string;
+  agency?: string;
+  position?: string;
+  examDate?: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -71,6 +77,8 @@ export class PacksService {
   readonly activeName = computed(() => this.activePack().name);
   readonly activeDomains = computed(() => this.activePack().domains);
   readonly activeColor = computed(() => this.activePack().color);
+  /** Study track of the active container (the workspace's, when one is open). */
+  readonly activeTrack = computed(() => trackOf(this.activePack()));
 
   constructor() {
     // Bootstrap when storage becomes ready.
@@ -100,7 +108,7 @@ export class PacksService {
       name: draft.name.trim() || DEFAULT_PACK_NAME,
       description: draft.description.trim(),
       version: draft.version.trim(),
-      domains: this.normalizeDomains(draft.domains),
+      domains: this.normalizeDomains(draft.domains, draft.track),
       color: isAcceptablePackColor(draft.color) ? draft.color : DEFAULT_PACK_COLOR,
       createdAt: now,
       updatedAt: now,
@@ -112,6 +120,7 @@ export class PacksService {
       examDurationMinutes: draft.examDurationMinutes,
       accommodationMinutes: draft.accommodationMinutes,
       ...this.certificationFields(draft),
+      ...this.trackFields(draft, undefined),
     };
     const next = [...this.state(), pack];
     this.persist(next);
@@ -127,7 +136,7 @@ export class PacksService {
             name: draft.name.trim() || p.name,
             description: draft.description.trim(),
             version: draft.version.trim(),
-            domains: this.normalizeDomains(draft.domains),
+            domains: this.normalizeDomains(draft.domains, draft.track ?? p.track),
             color: isAcceptablePackColor(draft.color) ? draft.color : p.color,
             exportIntroQuestions: draft.exportIntroQuestions?.trim() || undefined,
             exportIntroTranscripts: draft.exportIntroTranscripts?.trim() || undefined,
@@ -137,6 +146,7 @@ export class PacksService {
             examDurationMinutes: draft.examDurationMinutes,
             accommodationMinutes: draft.accommodationMinutes,
             ...this.certificationFields(draft),
+            ...this.trackFields(draft, p),
             updatedAt: Date.now(),
           }
         : p,
@@ -204,7 +214,8 @@ export class PacksService {
     return this.state().find((p) => p.id === id);
   }
 
-  private normalizeDomains(domains: PackDomain[]): PackDomain[] {
+  private normalizeDomains(domains: PackDomain[], track: StudyTrack | undefined): PackDomain[] {
+    const max = trackConfig(track).maxDomains;
     const seen = new Set<string>();
     const result: PackDomain[] = [];
     for (const domain of domains) {
@@ -216,7 +227,7 @@ export class PacksService {
       const entry: PackDomain = { name, description: domain.description.trim() };
       if (typeof domain.order === 'number') entry.order = domain.order;
       result.push(entry);
-      if (result.length >= MAX_PACK_DOMAINS) break;
+      if (result.length >= max) break;
     }
     return result;
   }
@@ -231,6 +242,24 @@ export class PacksService {
       passingScorePercent:
         typeof passing === 'number' && Number.isFinite(passing) ? Math.max(1, Math.min(100, Math.round(passing))) : undefined,
       catalogId: draft.catalogId || undefined,
+    };
+  }
+
+  /** Track and concurso fields. A certification container never stores the
+   * concurso fields, and `track` is only written when it is set, so a
+   * container created before tracks existed stays byte-identical on save. */
+  private trackFields(draft: PackDraft, existing: Pack | undefined): Partial<Pack> {
+    const track = draft.track ?? existing?.track;
+    if (trackOf({ track }) !== 'concurso') {
+      return { track, examBoard: undefined, agency: undefined, position: undefined, examDate: undefined };
+    }
+    const date = draft.examDate?.trim();
+    return {
+      track,
+      examBoard: draft.examBoard?.trim() || undefined,
+      agency: draft.agency?.trim() || undefined,
+      position: draft.position?.trim() || undefined,
+      examDate: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined,
     };
   }
 

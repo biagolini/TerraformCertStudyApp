@@ -1,23 +1,24 @@
-# Cert Study Assistant
+# Studium
 
-AI-powered study app for IT certification exams (AWS, Anthropic CCAF, and others). Paste exam questions, receive structured reviews via Amazon Bedrock (Nova models) with streaming, accumulate reviews across sessions, and export as Markdown.
+AI-powered study app for IT certification exams and public-service exams (civil service and other public selection exams, in any country). Formerly called Cert Study Assistant, which is why the repository keeps that name. Paste exam questions, receive structured reviews via Amazon Bedrock (Nova models) with streaming, accumulate reviews across sessions, and export as Markdown.
 
-**Live:** deployed on a custom domain (e.g. `cert.yourdomain.com`) — set via `domain_name` / `hosted_zone_name` in `terraform.tfvars`.
+**Live:** deployed on a custom domain (e.g. `studium.yourdomain.com`) — set via `domain_name` / `hosted_zone_name` in `terraform.tfvars`.
 
 ## Features
 
 The app is organized around the certification: **Certification → Question banks → Questions**, with everything else (mock exams, notes, transcripts, chat, performance) inside that certification's workspace.
 
+- **Study goal** — on first login the student picks IT certification exams or public-service exams; each certification or public exam keeps its own type, and the goal can be changed in Profile. A public exam has an exam board, agency, position, exam date and subjects instead of the certification catalog fields
 - **Home** — your certifications with question/bank/note/attempt counts, a catalog of suggested certifications filtered by ecosystem (AWS, Azure, Google Cloud, Kubernetes, Terraform, Linux, MongoDB, Anthropic, others) and ranked by your profile, an add/edit certification editor prefilled from the catalog, and a one-click starter kit with sample data
 - **Question banks** — one bank per practice exam of the certification, identified by author/vendor and version (plus source link and notes), grouped by author, with a per-domain breakdown that doubles as a filter and a unified "all questions" view
 - **Question reviews** — paste a multiple-choice question, get a structured review (concepts, correct answer reasoning, incorrect alternatives analysis), or paste a ready-made one
 - **Bulk import** — upload an exam file into a bank; AI extracts every question for human review (see below)
-- **Mock exams** — draw from selected banks and domains, instant feedback or strict final review, exam clock and per-question budget with overtime, item navigator with filters and status badges, pause and resume up to five sessions, early finish with a blank/answered summary, pass/fail verdict against the certification's pass mark, per-domain results, an AI tutor per question
+- **Mock exams** — draw from selected banks and domains, instant feedback or strict final review, exam clock and per-question budget with overtime, item navigator with filters and status badges, pause and resume up to five sessions, early finish with a blank/answered summary, pass/fail verdict against the certification's pass mark, an option to disregard a question that should not count (outdated content, not on the exam), which leaves it out of the score, of new mock exams and, by default, of exports, per-domain results, an AI tutor per question, and a "Suggest correction" panel that sends a faulty question to an AI, reviews the fixed JSON as a diff and saves it in place
 - **Performance** — attempt history with filters, score evolution chart, domain mastery and weak-domain suggestions
-- **Notes** — Markdown notes stored privately in S3: reading mode with a sticky heading index and a text theme of your choice, an editor with toolbar and images (upload, paste or drop), version history with restore (last 250 saves), export to Markdown (a .zip with an img folder when there are images) or Word, copy to the clipboard as Markdown, replace the note by uploading a .md file (saved as a new version), and an AI copilot that reads the note (polish, exam summary, flashcards, practice questions)
+- **Notes** — Markdown notes stored privately in S3, each shown in all certifications, a whole provider or chosen certifications, with an All notes page beside each certification's list: reading mode with a sticky heading index and a text theme of your choice, an editor with toolbar and images (upload, paste or drop), version history with restore (last 250 saves), export to Markdown (a .zip with an img folder when there are images) or Word, copy to the clipboard as Markdown, replace the note by uploading a .md file (saved as a new version), and an AI copilot that reads the note (polish, exam summary, flashcards, practice questions)
 - **Transcript summaries and tutor chat** — scoped to the certification, savable as notes
 - **Student profile** — identity, ecosystems of interest, per-certification status (want to do, studying, earned) and accommodation default
-- **Settings** — languages, theme, models, workspace tabs, quiz toolbar, password change, AI costs and budget
+- **Settings** — languages, theme, models, workspace tabs, quiz toolbar, what deleting a certification does to its notes, password change, AI costs and budget
 - **Backups** — download your data as JSON (one file per table, all certifications or one) from the Backup page; on the AWS side, AWS Backup keeps a daily recovery point of the DynamoDB tables and the assets bucket for 15 days (configurable in Terraform)
 - **Streaming** — responses arrive token-by-token via NDJSON
 - **Multilingual** — English, Portuguese, Spanish and Italian

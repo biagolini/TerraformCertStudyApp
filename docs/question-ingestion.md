@@ -61,6 +61,10 @@ flowchart TD
     L --> M["PUT /data/questions/{id}\n-> questions DynamoDB table"]
 ```
 
+## After the question is saved
+
+A saved question can be fixed later from any mock exam with "Suggest correction": the student copies it as JSON to an AI, pastes the corrected JSON back, reviews the field-by-field differences and confirms. The correction updates the same item in place (`POST /data/questions/{id}/correction`, never a new item, the id taken from the URL) and sets `correctedByUser: true`. See "Suggest correction" in [frontend.md](./frontend.md) and "Question corrections" in [backend.md](./backend.md).
+
 ## Related docs
 
 - [DynamoDB schema](./dynamodb-schema.md) — the resulting `Question` shape

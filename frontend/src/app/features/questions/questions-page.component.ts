@@ -39,7 +39,7 @@ import { BankEditorComponent } from '../banks/bank-editor.component';
               }
             } @else {
               <h2>{{ i18n.t('banks.allQuestions') }}</h2>
-              <p class="ui-muted desc">{{ i18n.t('banks.allQuestionsHint') }}</p>
+              <p class="ui-muted desc">{{ i18n.tt('banks.allQuestionsHint', studyTrack()) }}</p>
             }
           </div>
           <div class="ui-actions">
@@ -67,7 +67,7 @@ import { BankEditorComponent } from '../banks/bank-editor.component';
         @if (domainCards().length > 0) {
           <div class="domains">
             <div class="domains-title">
-              <span class="ui-label">{{ i18n.t('banks.domainBreakdown', { n: scopeTotal() }) }}</span>
+              <span class="ui-label">{{ i18n.tt('banks.domainBreakdown', studyTrack(), { n: scopeTotal() }) }}</span>
               @if (questions.domainFilter()) {
                 <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm" (click)="questions.domainFilter.set('')">{{ i18n.t('banks.clearFilter') }}</button>
               }
@@ -269,6 +269,8 @@ export class QuestionsPageComponent {
   private readonly packs = inject(PacksService);
   private readonly viewport = inject(ViewportService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly packId = input.required<string>();
   readonly bankId = input<string>(ALL_BANKS);

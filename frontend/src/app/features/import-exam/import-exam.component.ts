@@ -3,12 +3,14 @@ import { QuestionBank, bankLabel } from '../../core/models/bank.model';
 import { importPath } from '../../core/utils/routes.util';
 import { BanksService } from '../../core/services/banks.service';
 import { StorageService } from '../../core/services/storage.service';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import { ImportExamService } from '../../core/services/import-exam.service';
-import { ImportJob, isImportJobTerminal } from '../../core/models/import-job.model';
+import { ANSWER_KEY_KINDS, AnswerKeyKind, ImportJob, PaperLayout, isImportJobTerminal } from '../../core/models/import-job.model';
+import { PacksService } from '../../core/services/packs.service';
+import { trackOf } from '../../core/models/study-track.model';
 import { ImportJobProgressComponent } from '../../shared/components/import-job-progress.component';
 import { AiDisclaimerComponent } from '../../shared/components/ai-disclaimer.component';
 import { ConfirmDeleteDialogComponent } from '../../shared/components/confirm-delete-dialog.component';
@@ -29,17 +31,86 @@ const ACCEPTED_EXTENSIONS = ['.pdf', '.md', '.zip', '.html', '.htm'];
         <p class="status-line">{{ i18n.t('common.loading') }}</p>
       }
 
-      <label class="ui-field">
-        <span>{{ i18n.t('importExam.addExamFile') }}</span>
-        <input
-          #fileInput
-          type="file"
-          class="ui-input file-input"
-          accept=".pdf,.md,.zip,.html,.htm"
-          (change)="onFileSelected($event)"
-          [attr.aria-label]="i18n.t('importExam.examFileToUpload')"
-        />
-      </label>
+      @if (isConcurso()) {
+        <!-- Public exams: one numbered form. Material type first, because it
+             decides which files are asked for; then the files, the optional
+             version, and a single "Upload and process" (no separate
+             "Process selected" step). Certification banks keep the form below. -->
+        <ol class="paper-steps">
+          <li>
+            <span class="ui-label">{{ i18n.t('importExam.paper.stepMaterial') }}</span>
+            <div class="ui-segmented" role="radiogroup" [attr.aria-label]="i18n.t('importExam.paper.stepMaterial')">
+              @for (l of layouts; track l) {
+                <button type="button" role="radio" [attr.aria-checked]="layout() === l" [class.on]="layout() === l" (click)="setLayout(l)">{{ i18n.t('importExam.paper.layout_' + l) }}</button>
+              }
+            </div>
+            <small class="ui-faint">{{ i18n.t('importExam.paper.layoutHint_' + layout()) }}</small>
+          </li>
+
+          <li>
+            <span class="ui-label">{{ layout() === 'combined' ? i18n.t('importExam.paper.fileCombined') : layout() === 'other' ? i18n.t('importExam.addExamFile') : i18n.t('importExam.paper.filePaper') }}</span>
+            <input #fileInput type="file" class="ui-input file-input" [accept]="layout() === 'other' ? '.pdf,.md,.zip,.html,.htm' : '.pdf'" (change)="onFileSelected($event)" [attr.aria-label]="i18n.t('importExam.examFileToUpload')" />
+            @if (layout() === 'combined') {
+              <div class="key-row">
+                <span class="ui-faint">{{ i18n.t('importExam.answerKeyKind') }}</span>
+                <div class="ui-segmented" role="radiogroup" [attr.aria-label]="i18n.t('importExam.answerKeyKind')">
+                  @for (kind of keyKinds; track kind) {
+                    <button type="button" role="radio" [attr.aria-checked]="combinedKind() === kind" [class.on]="combinedKind() === kind" (click)="combinedKind.set(kind)">{{ i18n.t('importExam.keyKind_' + kind) }}</button>
+                  }
+                </div>
+              </div>
+            }
+          </li>
+
+          @if (layout() === 'separate') {
+            <li>
+              <span class="ui-label">{{ i18n.t('importExam.paper.fileKeys') }}</span>
+              @for (k of answerKeys(); track $index; let i = $index) {
+                <div class="key-row">
+                  <span class="job-filename">{{ k.file.name }}</span>
+                  <div class="ui-segmented" role="radiogroup" [attr.aria-label]="i18n.t('importExam.answerKeyKind')">
+                    @for (kind of keyKinds; track kind) {
+                      <button type="button" role="radio" [attr.aria-checked]="k.kind === kind" [class.on]="k.kind === kind" (click)="setKeyKind(i, kind)">{{ i18n.t('importExam.keyKind_' + kind) }}</button>
+                    }
+                  </div>
+                  <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" (click)="removeKey(i)" [attr.aria-label]="i18n.t('common.delete') + ': ' + k.file.name" [title]="i18n.t('common.delete')"><app-icon name="x" /></button>
+                </div>
+              }
+              @if (answerKeys().length < maxKeys) {
+                <input type="file" class="ui-input file-input" accept=".pdf" (change)="onKeySelected($event)" [attr.aria-label]="i18n.t('importExam.addAnswerKey')" />
+              }
+              <small class="ui-faint">{{ i18n.t('importExam.answerKeysHint') }}</small>
+            </li>
+          }
+
+          @if (layout() !== 'other') {
+            <li>
+              <span class="ui-label">{{ i18n.t('importExam.paper.stepVersion') }}</span>
+              <div class="ui-form-row">
+                <label class="ui-field"><span>{{ i18n.t('importExam.paper.booklet') }}</span><input class="ui-input" [ngModel]="hintBooklet()" (ngModelChange)="hintBooklet.set($event)" [placeholder]="i18n.t('importExam.paper.bookletPlaceholder')" /></label>
+                <label class="ui-field"><span>{{ i18n.t('importExam.paper.type') }}</span><input class="ui-input" type="number" min="1" [ngModel]="hintType()" (ngModelChange)="hintType.set($event)" placeholder="1" /></label>
+              </div>
+              <div class="ui-form-row">
+                <label class="ui-field"><span>{{ i18n.t('importExam.paper.position') }}</span><input class="ui-input" [ngModel]="hintPosition()" (ngModelChange)="hintPosition.set($event)" /></label>
+                <label class="ui-field"><span>{{ i18n.t('importExam.paper.questionCount') }}</span><input class="ui-input" type="number" min="1" [ngModel]="expectedQuestions()" (ngModelChange)="expectedQuestions.set($event)" /></label>
+              </div>
+              <small class="ui-faint">{{ i18n.t('importExam.paper.versionHint') }}</small>
+            </li>
+          }
+        </ol>
+      } @else {
+        <label class="ui-field">
+          <span>{{ i18n.t('importExam.addExamFile') }}</span>
+          <input
+            #fileInput
+            type="file"
+            class="ui-input file-input"
+            accept=".pdf,.md,.zip,.html,.htm"
+            (change)="onFileSelected($event)"
+            [attr.aria-label]="i18n.t('importExam.examFileToUpload')"
+          />
+        </label>
+      }
 
       @if (duplicate(); as dup) {
         <p class="warn-line" role="status">
@@ -47,18 +118,20 @@ const ACCEPTED_EXTENSIONS = ['.pdf', '.md', '.zip', '.html', '.htm'];
         </p>
       }
 
-      <label class="ui-field">
-        <span>{{ i18n.t('importExam.expectedQuestionsOptional') }}</span>
-        <input
-          type="number"
-          class="ui-input"
-          min="1"
-          placeholder="e.g. 75"
-          [ngModel]="expectedQuestions()"
-          (ngModelChange)="expectedQuestions.set($event)"
-          [attr.aria-label]="i18n.t('importExam.expectedQuestionsAriaLabel')"
-        />
-      </label>
+      @if (!examPaperMode()) {
+        <label class="ui-field">
+          <span>{{ i18n.t('importExam.expectedQuestionsOptional') }}</span>
+          <input
+            type="number"
+            class="ui-input"
+            min="1"
+            placeholder="e.g. 75"
+            [ngModel]="expectedQuestions()"
+            (ngModelChange)="expectedQuestions.set($event)"
+            [attr.aria-label]="i18n.t('importExam.expectedQuestionsAriaLabel')"
+          />
+        </label>
+      }
 
       @if (uploadProgress(); as up) {
         <div class="upload-progress">
@@ -69,9 +142,9 @@ const ACCEPTED_EXTENSIONS = ['.pdf', '.md', '.zip', '.html', '.htm'];
         <button
           type="button"
           class="ui-btn ui-btn-primary wide"
-          (click)="onUpload(fileInput)"
-          [disabled]="!selectedFile()"
-        >{{ i18n.t('importExam.uploadFile') }}</button>
+          (click)="onUpload()"
+          [disabled]="!selectedFile() || busy()"
+        >{{ examPaperMode() ? i18n.t('importExam.paper.uploadAndProcess') : i18n.t('importExam.uploadFile') }}</button>
       }
 
       @if (error()) {
@@ -208,6 +281,13 @@ const ACCEPTED_EXTENSIONS = ['.pdf', '.md', '.zip', '.html', '.htm'];
 
       .upload-progress { display: flex; flex-direction: column; gap: var(--space-xs); }
 
+      .paper-steps { display: flex; flex-direction: column; gap: var(--space-md); margin: 0; padding-left: var(--space-lg); }
+      .paper-steps > li { display: flex; flex-direction: column; gap: var(--space-xs); }
+      .paper-steps > li::marker { font-weight: 700; color: var(--text-muted); }
+      .answer-keys { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); border-radius: var(--radius-md); background: var(--bg-input); border: 1px solid var(--bg-border); }
+      .answer-keys .small { margin: 0; font-size: var(--font-size-sm); }
+      .key-row { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; }
+      .key-row .job-filename { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
       .job-section { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); border-radius: var(--radius-md); background: var(--bg-input); border: 1px solid var(--bg-border); }
       .job-section h3 { font-size: var(--font-size-sm); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 0; }
       .job-section-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
@@ -254,6 +334,33 @@ export class ImportExamComponent {
   }
 
   protected readonly selectedFile = signal<File | null>(null);
+  protected readonly answerKeys = signal<{ file: File; kind: AnswerKeyKind }[]>([]);
+  protected readonly keyKinds = ANSWER_KEY_KINDS;
+  protected readonly maxKeys = 3;
+  private readonly packs = inject(PacksService);
+  /** A PDF uploaded into a public-exam container is read as an official
+   * exam paper: questions from its text, answers from separate key files
+   * (docs/question-import-pipeline.md). Certification containers keep the
+   * quiz-results export path unchanged. */
+  protected readonly isConcurso = computed(() => trackOf(this.packs.getById(this.packId())) === 'concurso');
+  protected readonly layouts: PaperLayout[] = ['combined', 'separate', 'paper-only', 'other'];
+  protected readonly layout = signal<PaperLayout>('combined');
+  protected readonly combinedKind = signal<AnswerKeyKind>('final');
+  protected readonly hintBooklet = signal('');
+  protected readonly hintType = signal<number | null>(null);
+  protected readonly hintPosition = signal('');
+  protected readonly busy = signal(false);
+  /** Official exam paper read from its text (docs/question-import-pipeline.md):
+   * a PDF in a public-exam container, unless "Other format" was chosen. */
+  protected readonly examPaperMode = computed(() => {
+    const file = this.selectedFile();
+    return this.isConcurso() && this.layout() !== 'other' && !!file && file.name.toLowerCase().endsWith('.pdf');
+  });
+
+  setLayout(layout: PaperLayout): void {
+    this.layout.set(layout);
+    if (layout !== 'separate') this.answerKeys.set([]);
+  }
   protected readonly expectedQuestions = signal<number | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly checkedJobIds = signal<ReadonlySet<string>>(new Set());
@@ -313,7 +420,11 @@ export class ImportExamComponent {
     this.selectedFile.set(file);
   }
 
-  async onUpload(fileInput: HTMLInputElement): Promise<void> {
+  /** The file input lives inside @if branches, so a template reference
+   * cannot reach the button; a view query can. */
+  private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
+
+  async onUpload(): Promise<void> {
     const file = this.selectedFile();
     const packId = this.packId();
     if (!file || !packId) return;
@@ -326,14 +437,65 @@ export class ImportExamComponent {
     // create_import validates the bank server-side, so a bank created a
     // moment ago must not still be sitting in the 500ms write debounce.
     await this.storage.flushPendingSync();
-    const result = await this.importService.uploadFile(packId, bankId, file, this.expectedQuestions() ?? undefined);
+    const paper = this.examPaperMode();
+    const layout = this.layout() as Exclude<PaperLayout, 'other'>;
+    this.busy.set(true);
+    const result = await this.importService.uploadFile(
+      packId,
+      bankId,
+      file,
+      this.expectedQuestions() ?? undefined,
+      paper
+        ? {
+            layout,
+            answerKeys: layout === 'separate' ? this.answerKeys() : [],
+            combinedKeyKind: this.combinedKind(),
+            versionHint: {
+              booklet: this.hintBooklet().trim() || undefined,
+              type: positiveInt(this.hintType()),
+              position: this.hintPosition().trim() || undefined,
+              questionCount: positiveInt(this.expectedQuestions()),
+            },
+          }
+        : undefined,
+    );
+    // A paper is processed right away: its form already holds everything
+    // the pipeline needs, so there is no reason for a second step.
+    if (paper && !('error' in result)) await this.importService.processJobs([result.jobId]);
+    this.busy.set(false);
     if ('error' in result) {
       this.error.set(result.error);
     } else {
       this.selectedFile.set(null);
       this.expectedQuestions.set(null);
-      fileInput.value = '';
+      this.answerKeys.set([]);
+      this.hintBooklet.set('');
+      this.hintType.set(null);
+      this.hintPosition.set('');
+      const input = this.fileInput()?.nativeElement;
+      if (input) input.value = '';
     }
+  }
+
+  onKeySelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      this.error.set(this.i18n.t('importExam.answerKeyMustBePdf'));
+      return;
+    }
+    this.error.set(null);
+    this.answerKeys.update((keys) => [...keys, { file, kind: 'final' as AnswerKeyKind }].slice(0, this.maxKeys));
+  }
+
+  setKeyKind(index: number, kind: AnswerKeyKind): void {
+    this.answerKeys.update((keys) => keys.map((k, i) => (i === index ? { ...k, kind } : k)));
+  }
+
+  removeKey(index: number): void {
+    this.answerKeys.update((keys) => keys.filter((_, i) => i !== index));
   }
 
   isChecked(jobId: string): boolean {
@@ -461,4 +623,8 @@ export class ImportExamComponent {
         return status;
     }
   }
+}
+
+function positiveInt(value: number | null | undefined): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
 }

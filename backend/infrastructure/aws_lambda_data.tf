@@ -8,6 +8,7 @@ resource "null_resource" "lambda_data_build" {
   triggers = {
     code_hash = sha256(join("", [
       filesha256("${local.lambda_src_dir}/data/app.py"),
+      filesha256("${local.lambda_src_dir}/shared/exam_paper.py"),
       filesha256("${local.lambda_src_dir}/data/run.sh"),
       filesha256("${local.lambda_src_dir}/data/requirements.txt"),
     ]))
@@ -23,6 +24,9 @@ resource "null_resource" "lambda_data_build" {
         --only-binary=:all: -r "${local.lambda_src_dir}/data/requirements.txt" --quiet
       cp "${local.lambda_src_dir}/data/app.py" "$BUILD/"
       cp "${local.lambda_src_dir}/data/run.sh" "$BUILD/"
+      # Shared exam-paper logic (no layer: one plain module copied into each
+      # Lambda that uses it, see lambda/shared/exam_paper.py).
+      cp "${local.lambda_src_dir}/shared/exam_paper.py" "$BUILD/"
       chmod +x "$BUILD/run.sh"
       find "$BUILD" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
       find "$BUILD" -name "*.pyc" -delete 2>/dev/null || true
@@ -110,6 +114,8 @@ resource "aws_iam_role_policy" "lambda_data_dynamodb" {
         "dynamodb:GetItem",
         "dynamodb:Query",
         "dynamodb:PutItem",
+        # Conditional in-place write of a corrected question (POST /data/questions/{id}/correction).
+        "dynamodb:UpdateItem",
         "dynamodb:DeleteItem",
         "dynamodb:BatchWriteItem",
       ]
@@ -168,6 +174,13 @@ resource "aws_iam_role_policy" "lambda_data_s3_assets" {
         Resource = "${aws_s3_bucket.assets.arn}/images/*"
       },
       {
+        # Exam-paper PDFs a question links to (presigned GET), deleted with
+        # the bank, the container, or a job that produced no question.
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"]
+        Resource = "${aws_s3_bucket.assets.arn}/sources/*"
+      },
+      {
         Effect   = "Allow"
         Action   = "s3:DeleteObject"
         Resource = "${aws_s3_bucket.assets.arn}/images/*"
@@ -213,7 +226,7 @@ resource "aws_iam_role_policy" "lambda_data_s3_assets" {
         Resource = aws_s3_bucket.assets.arn
         Condition = {
           StringLike = {
-            "s3:prefix" = ["uploads/*", "scratch/*", "notes/*"]
+            "s3:prefix" = ["uploads/*", "scratch/*", "notes/*", "sources/*"]
           }
         }
       },

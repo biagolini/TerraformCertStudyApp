@@ -11,6 +11,32 @@ import { NoteListView, NoteSort } from './note.model';
 
 export type ReviewMode = 'generate' | 'manual';
 
+/**
+ * What deleting a certification does to its notes (Settings, "When a
+ * certification is deleted"). Read by the data Lambda from the stored
+ * settings, so a missing value there means the default: keep every note.
+ * Notes shared with all certifications or a provider are never deleted this way.
+ */
+export interface NoteDeletionSettings {
+  /** Delete the notes linked only to that certification. Default false: they are kept, unlinked. */
+  deleteWithPack: boolean;
+  /** Also delete notes linked to other certifications too (only when deleteWithPack is on). */
+  includeShared: boolean;
+  /** With includeShared: 'unused' deletes a shared note only when none of its other certifications still exists; 'always' deletes it regardless. */
+  sharedMode: 'unused' | 'always';
+}
+
+export const DEFAULT_NOTE_DELETION: NoteDeletionSettings = { deleteWithPack: false, includeShared: false, sharedMode: 'unused' };
+
+/** Reads the stored value defensively: anything missing or unexpected falls back to the default (keep the notes). */
+export function resolveNoteDeletion(raw: Partial<NoteDeletionSettings> | undefined | null): NoteDeletionSettings {
+  return {
+    deleteWithPack: raw?.deleteWithPack === true,
+    includeShared: raw?.includeShared === true,
+    sharedMode: raw?.sharedMode === 'always' ? 'always' : 'unused',
+  };
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   defaultModel: string;
@@ -76,6 +102,8 @@ export interface AppSettings {
   noteSort?: NoteSort;
   /** Order of the question banks list; missing means by name, A to Z. */
   bankSort?: BankSort;
+  /** What a certification delete does to its notes; missing means DEFAULT_NOTE_DELETION. */
+  noteDeletion?: NoteDeletionSettings;
   /** Notes list layout; missing means cards. */
   noteListView?: NoteListView;
   /** Color theme of study note text; 'site' (default) follows the site theme. */

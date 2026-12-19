@@ -6,6 +6,14 @@ inclusion: always
 
 Rules for how I want work done here. These rules mirror the project's `CLAUDE.md` (used by Claude Code); if the two ever disagree, `CLAUDE.md` wins, and a rule changed in one should be changed in the other. Keep both 100% in English. `CLAUDE.md` also inherits the shared conventions of the root `CLAUDE.md` in the parent folder, outside this repo (state bucket, account profiles, project layout); this project's files only cover what is specific to it. Project documentation is NOT here: it lives in `docs/` (see the index below) and should be read on demand, not carried in context.
 
+## Personal Use, Cost First, and Reporting Decisions
+
+This application is for personal use. Expect fewer than 3 users in total, and expect it to sit unused for days at a time. So:
+
+- Cost comes first. When the instructions do not settle a choice, prefer the cheapest option that works. Serverless, pay-per-use services and other low-cost options are always preferred over anything with a standing hourly charge (always-on instances, provisioned capacity, NAT gateways, and the like). Do not add scale, redundancy or high-availability machinery for a load this small.
+- You may decide. When something is not specified, do not stop to ask: take the decision, using the cost priority above and the project conventions. Ask only when the choice is hard to reverse or changes what the user gets.
+- Always report decisions. At the end of every task, tell the user each decision you made and why (what you chose, what you rejected, and the reason, including cost when it mattered). A task with no decisions says so.
+
 ## Expect Inconsistencies, and Report Them
 
 The code was generated with more than one AI coding tool and models from many vendors, so conventions, patterns, and quality vary across the codebase. Whenever you notice an inconsistency, a bug, or a risky pattern, even outside the task at hand, tell the user: explain the problem, why it matters, and what you recommend, then suggest going ahead with the improvement. Do not fix unrelated things silently, and do not stay silent about them either.
@@ -23,7 +31,7 @@ The code was generated with more than one AI coding tool and models from many ve
 - Never commit secrets. `backend.hcl`, `terraform.tfvars`, and `frontend/src/environments/environment.ts` are gitignored and hold real identifiers; only the `.example` files are committed.
 - Never echo real bucket names, AWS profiles, account ids, user pool ids, API URLs, or domains into docs, steering, comments, or commit messages. Use placeholders.
 - Deployment and backend-state setup is documented in `backend/README.md`; do not restate real values anywhere else.
-- The CloudFront custom domain is always the masked placeholder `cert.yourdomain.com` / `yourdomain.com` in docs, `README.md`, and `variables.tf` descriptions. The real value lives only in `terraform.tfvars`. Mask it before it appears in a commit, doc, or design-system file.
+- The CloudFront custom domain is always the masked placeholder `studium.yourdomain.com` / `yourdomain.com` in docs, `README.md`, and `variables.tf` descriptions. The real value lives only in `terraform.tfvars`. Mask it before it appears in a commit, doc, or design-system file.
 
 ## Third-Party Names and User Data
 
@@ -50,19 +58,17 @@ Prompts under `backend/infrastructure/lambda/import_extract/` and the review pro
 
 ## Git
 
-`main` is protected by a GitHub ruleset: no direct pushes, no force pushes, no deletion. Changes reach `main` only through a pull request, merged with squash, so each PR lands as a single commit.
+Work directly on `main`. No feature branches and no pull requests unless the user asks: one person works on this repository, and reverting a few commits is the recovery plan. That makes small, focused commits matter, so prefer several of them over one large one.
 
-- One branch per change, created from an up-to-date `main` (or stacked on the unmerged branch it depends on, see `git-branches.md`) and named after the commit type: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `refactor/<topic>`, `chore/<topic>`, `test/<topic>` (kebab-case, short). Never commit on `main`.
-- Commit locally as often as useful. Small checkpoint commits are fine (they make mistakes easy to undo); they are squashed when the PR is merged. Do not rewrite history that was already pushed.
-- Never push and never merge. Pushing is done by the user with their own credentials (hardware-key MFA). Do not push through the `gh` token, a credential helper, or any other route, and do not run `gh pr merge`.
-- Consolidating: when the user asks for it, make sure the branch is verified and the working tree clean, propose the PR title (it becomes the squashed commit on `main`, so it follows the commit-message rules below) and a short description, and ask the user to push the branch. Once it is on GitHub, open the PR with `gh pr create` if the user asks; the user reviews and merges it.
-- Stage only the files that belong to the change, never `git add .`, and flag any file that may contain secrets before including it.
-- Prefer a new commit over `--amend`. Never use destructive git commands (`reset --hard`, `push --force`, `clean -f`, `branch -D`) without explicit approval.
+- Commit on `main` as soon as a change is verified. Stage only the files that belong to the change, never `git add .`, and flag any file that may contain secrets before including it.
+- Never push unless the user asks. Pushing is done by the user with their own credentials (hardware-key MFA). Do not push through the `gh` token, a credential helper, or any other route. If a push is rejected by the GitHub ruleset on `main` (it blocks direct pushes today), say so and let the user decide; never work around it.
+- Prefer a new commit over `--amend`. Never use destructive git commands (`reset --hard`, `push --force`, `clean -f`, `branch -D`) without explicit approval, and do not rewrite history that was already pushed.
 - Leave git config and hooks untouched (no `--no-verify` unless asked).
+- Before a `terraform apply` that deploys the frontend, check `git status`: the working tree is what gets built, so commit or mention anything uncommitted first.
 
 ### Commit Messages
 
-These rules apply to commit messages and to PR titles alike. The convention also lives in `.vscode/settings.json` (`github.copilot.chat.commitMessageGeneration.instructions`); if one changes, update the other.
+These rules apply to commit messages (and to a PR title, if the user asks for a PR). The convention also lives in `.vscode/settings.json` (`github.copilot.chat.commitMessageGeneration.instructions`); if one changes, update the other.
 
 - One subject line in the imperative mood, at most 72 characters (a target: a character or two over is acceptable), no body, no bullets, no `Co-Authored-By` or other trailer. Add a short body only when the change is genuinely too complex for the subject alone.
 - Conventional Commits prefix: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
@@ -88,6 +94,7 @@ Read these on demand instead of assuming; they are the source of truth for desig
 | `docs/question-markdown-format.md` | Target Markdown shape for ready-made questions |
 | `docs/mobile-safari-touch-click-pitfall.md` | WebKit touch/click gotcha hit by the quiz toolbar |
 | `docs/review-agent-model-cost-comparison.md` | Model choice rationale for the review agent |
+| `docs/study-tracks.md` | Study goal modes (certification, concurso) and the rename to Studium (design) |
 | `backend/README.md` | Backend state/config setup |
 | `design-system/README.md` | How the design-system mirror is built and captured |
 

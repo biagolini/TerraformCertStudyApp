@@ -95,7 +95,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
       </div>
 
       @if (domainsList().length > 0) {
-        <span class="ui-label">{{ i18n.t('quizSetup.filterByDomain') }}</span>
+        <span class="ui-label">{{ i18n.tt('quizSetup.filterByDomain', studyTrack()) }}</span>
         <div class="filters-row">
           @for (d of domainsList(); track d.name) {
             <button
@@ -265,6 +265,8 @@ export class QuizSetupComponent {
   private readonly attemptsService = inject(QuizAttemptsService);
   private readonly dialog = inject(MatDialog);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   protected readonly banks = inject(BanksService);
   private readonly profile = inject(ProfileService);

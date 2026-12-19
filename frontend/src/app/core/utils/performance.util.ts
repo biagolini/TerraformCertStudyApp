@@ -16,6 +16,7 @@ export function domainMastery(attempts: readonly QuizAttempt[]): DomainMastery[]
   const map = new Map<string, { answered: number; total: number; score: number; seconds: number }>();
   for (const attempt of attempts) {
     for (const a of attempt.answers) {
+      if (a.excluded) continue; // marked by the student as not counting
       const entry = map.get(a.domain) ?? { answered: 0, total: 0, score: 0, seconds: 0 };
       entry.total += 1;
       if (a.selected.length > 0) entry.answered += 1;

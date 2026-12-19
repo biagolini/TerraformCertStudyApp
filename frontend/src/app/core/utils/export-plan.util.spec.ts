@@ -146,3 +146,14 @@ describe('collectAttemptQuestions options', () => {
     expect(graded.every((e) => !e.wrong)).toBe(true);
   });
 });
+
+describe('collectAttemptQuestions and disregarded questions', () => {
+  it('marks an entry excluded when any chosen attempt left it out of the score', () => {
+    const entries = collectAttemptQuestions([
+      attempt('a1', 1, [answer('q1', 1), { ...answer('q2', 0), excluded: true }]),
+      attempt('a2', 2, [answer('q2', 1)]),
+    ]);
+    expect(entries.find((e) => e.questionId === 'q1')?.excluded).toBeFalsy();
+    expect(entries.find((e) => e.questionId === 'q2')?.excluded).toBe(true);
+  });
+});

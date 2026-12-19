@@ -4,6 +4,7 @@ import { Question } from '../models/question.model';
 import { BanksService } from './banks.service';
 import { CatalogService } from './catalog.service';
 import { NotesService } from './notes.service';
+import { scopeForPack } from '../utils/note-scope.util';
 import { PacksService } from './packs.service';
 import { QuestionsService } from './questions.service';
 import { StorageService } from './storage.service';
@@ -125,7 +126,7 @@ const SAMPLE_QUESTIONS: SampleQuestion[] = [
 
 const WELCOME_NOTE = `# Welcome to your study workspace
 
-This sample certification shows how Cert Study is organized:
+This sample certification shows how Studium is organized:
 
 - **Question banks** group questions by source (a practice exam, an instructor's set, your own questions).
 - **Mock exams** draw questions from one or more banks, with instant feedback or a strict final review.
@@ -157,7 +158,7 @@ export class StarterKitService {
     if (!entry) throw new Error('Starter certification is missing from the catalog.');
     const pack = this.packs.create(await this.catalog.draftFor(entry));
     const bank = this.banks.create(pack.id, {
-      author: 'Cert Study',
+      author: 'Studium',
       version: 'Sample questions',
       sourceUrl: '',
       description: 'Three original questions to try the mock-exam runner and the review viewer.',
@@ -167,7 +168,7 @@ export class StarterKitService {
       this.questions.add({ ...q, id: newId(), packId: pack.id, bankId: bank.id, createdAt: now - i, updatedAt: now - i });
     });
     await this.storage.flushPendingSync();
-    await this.notes.create(pack.id, 'Welcome to your workspace', WELCOME_NOTE, ['getting-started']);
+    await this.notes.create(scopeForPack(pack.id), 'Welcome to your workspace', WELCOME_NOTE, ['getting-started']);
     return pack;
   }
 }

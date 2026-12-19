@@ -1,3 +1,4 @@
+import { PacksService } from '../../core/services/packs.service';
 import { DraftLogCall } from '../../core/services/import-review.service';
 import { IconComponent } from '../../shared/components/icon.component';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
@@ -13,7 +14,8 @@ import { DomainBadgeComponent } from '../../shared/components/domain-badge.compo
 import { TruncatePipe } from '../../shared/pipes/truncate.pipe';
 import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.component';
 import { I18nService } from '../../core/i18n/i18n.service';
-import { DraftWarning, draftWarnings } from '../../core/utils/draft-checks.util';
+import { DraftWarning, PAPER_FLAGS, draftWarnings } from '../../core/utils/draft-checks.util';
+import { SourceLinksComponent } from '../../shared/components/source-links.component';
 
 /** Encodes an ImportDraftImage's target+alternativeLetter as one <select>
  * value and back — 'stem' | 'generalComment' | 'unplaced' pass through as-is,
@@ -57,7 +59,7 @@ function nextAlternativeLetter(existing: readonly { letter: string }[]): string 
 @Component({
   selector: 'app-import-draft-item',
   standalone: true,
-  imports: [IconComponent, DomainBadgeComponent, TruncatePipe, FormsModule, MarkdownRendererComponent],
+  imports: [IconComponent, DomainBadgeComponent, TruncatePipe, FormsModule, MarkdownRendererComponent, SourceLinksComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="row" [class.failed]="isFailed() || !!explainError()">
@@ -138,8 +140,8 @@ function nextAlternativeLetter(existing: readonly { letter: string }[]): string 
               <p class="error-line">{{ titleGenerationError() }}</p>
             }
             <label class="ui-field">
-              <span>{{ i18n.t('questionInput.domain') }}</span>
-              <input type="text" class="ui-input narrow" [(ngModel)]="editDomain" [placeholder]="i18n.t('questionInput.domain')" />
+              <span>{{ i18n.tt('questionInput.domain', studyTrack()) }}</span>
+              <input type="text" class="ui-input narrow" [(ngModel)]="editDomain" [placeholder]="i18n.tt('questionInput.domain', studyTrack())" />
             </label>
             <label class="ui-field">
               <span>{{ i18n.t('importDraft.questionStem') }}</span>
@@ -225,9 +227,10 @@ function nextAlternativeLetter(existing: readonly { letter: string }[]): string 
             </div>
           </div>
         } @else {
+          <app-source-links [source]="draft().source" [answerSource]="draft().answerSource" [status]="draft().questionStatus" />
           @if (warnings().length > 0) {
             <ul class="warn-list" role="status">
-              @for (w of warnings(); track w.kind) {
+              @for (w of warnings(); track $index) {
                 <li><app-icon name="flag" size="14" /> {{ warningText(w) }}</li>
               }
             </ul>
@@ -651,6 +654,8 @@ export class ImportDraftItemComponent {
   private readonly imageAssets = inject(ImageAssetService);
   private readonly reviewService = inject(ImportReviewService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly draft = input.required<ImportDraftQuestion>();
   readonly jobId = input.required<string>();
@@ -698,9 +703,13 @@ export class ImportDraftItemComponent {
   readonly warnings = computed(() => draftWarnings(this.draft()));
 
   protected warningText(w: DraftWarning): string {
-    return w.kind === 'correctCount'
-      ? this.i18n.t('importDraft.warn.correctCount', { expected: w.expected, found: w.found })
-      : this.i18n.t('importDraft.warn.' + w.kind);
+    if (w.kind === 'correctCount') return this.i18n.t('importDraft.warn.correctCount', { expected: w.expected, found: w.found });
+    if (w.kind === 'paper') {
+      return (PAPER_FLAGS as readonly string[]).includes(w.code)
+        ? this.i18n.t('importDraft.paperFlag_' + w.code)
+        : this.i18n.t('importDraft.paperFlag_other');
+    }
+    return this.i18n.t('importDraft.warn.' + w.kind);
   }
 
   /** Images matching one view-mode slot — see ImportDraftImageTarget. */

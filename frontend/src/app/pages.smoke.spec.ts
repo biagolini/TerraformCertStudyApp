@@ -18,6 +18,7 @@ import { PerformancePageComponent } from './features/performance/performance-pag
 import { ProfilePageComponent } from './features/profile/profile-page.component';
 import { QuizComponent } from './features/quiz/quiz.component';
 import { SettingsPageComponent } from './features/settings/settings-page.component';
+import { ImportExamComponent } from './features/import-exam/import-exam.component';
 
 /**
  * Render smoke tests for the certification-centric pages: each page is
@@ -77,7 +78,7 @@ const question: Question = {
 
 const note: Note = {
   id: 'n1',
-  packId: 'p1',
+  scope: { all: false, providers: [], packIds: ['p1'] },
   title: 'VPC endpoints cheat sheet',
   tags: ['networking'],
   excerpt: 'Gateway vs interface endpoints',
@@ -123,6 +124,74 @@ describe('page smoke tests', () => {
     const text = f.nativeElement.textContent as string;
     expect(text).toContain('SAA-C03');
     expect(text).toContain('AWS Certified Solutions Architect');
+  });
+
+  it('Home keeps the certification wording and no goal chooser for an existing user without a goal', async () => {
+    const f = await render(HomePageComponent);
+    const text = f.nativeElement.textContent as string;
+    expect(text).toContain('My certifications');
+    expect(text).not.toContain('What are you studying for?');
+    expect(TestBed.inject(StorageService).getProfile()).toBeNull();
+  });
+
+  it('Home asks for the goal on first login and hides the catalog in concurso mode', async () => {
+    const storage = TestBed.inject(StorageService) as unknown as Record<string, { set(v: unknown): void }>;
+    storage['_packs'].set([]);
+    TestBed.tick();
+    const f = await render(HomePageComponent);
+    expect(f.nativeElement.textContent).toContain('What are you studying for?');
+    expect(f.nativeElement.textContent).not.toContain('Load sample starter kit');
+    expect(f.nativeElement.querySelector('.ui-page-head')).toBeNull();
+    const options = [...f.nativeElement.querySelectorAll('.quick-card')] as HTMLButtonElement[];
+    options.find((b) => b.textContent!.includes('Public-service exam'))!.click();
+    f.detectChanges();
+    const text = f.nativeElement.textContent as string;
+    expect(TestBed.inject(StorageService).getProfile()?.studyGoal).toBe('concurso');
+    expect(text).toContain('My public exams');
+    expect(text).toContain('Add public exam');
+    expect(text).not.toContain('What are you studying for?');
+    expect(text).not.toContain('Load sample starter kit');
+    expect(f.nativeElement.querySelector('.suggest')).toBeNull();
+  });
+
+  it('Home keeps the starter kit for a new certification student', async () => {
+    const storage = TestBed.inject(StorageService) as unknown as Record<string, { set(v: unknown): void }>;
+    storage['_packs'].set([]);
+    TestBed.tick();
+    const f = await render(HomePageComponent);
+    ([...f.nativeElement.querySelectorAll('.quick-card')] as HTMLButtonElement[]).find((b) => b.textContent!.includes('IT certification'))!.click();
+    f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('Load sample starter kit');
+    expect(f.nativeElement.textContent).toContain('Add certification');
+  });
+
+  it('a concurso workspace uses the concurso wording', async () => {
+    const storage = TestBed.inject(StorageService) as unknown as Record<string, { set(v: unknown): void }>;
+    storage['_packs'].set([{ ...pack, track: 'concurso' }]);
+    TestBed.tick();
+    const f = await render(ExamWorkspaceComponent, { packId: 'p1' });
+    expect(f.nativeElement.textContent).toContain('Switch public exam');
+  });
+
+  it('import screen of a public exam asks for the material type, the files and the version', async () => {
+    const storage = TestBed.inject(StorageService) as unknown as Record<string, { set(v: unknown): void }>;
+    storage['_packs'].set([{ ...pack, track: 'concurso' }]);
+    TestBed.tick();
+    const f = await render(ImportExamComponent, { packId: 'p1', bankId: 'b1' });
+    const text = f.nativeElement.textContent as string;
+    expect(text).toContain('How does the material come?');
+    expect(text).toContain('Paper with answer key (PDF)');
+    expect(text).toContain('Paper version (optional)');
+    const separate = ([...f.nativeElement.querySelectorAll('button[role=radio]')] as HTMLButtonElement[]).find((b) => b.textContent!.includes('Separate files'))!;
+    separate.click();
+    f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('Answer keys (PDF)');
+  });
+
+  it('import screen of a certification keeps the regular form', async () => {
+    const f = await render(ImportExamComponent, { packId: 'p1', bankId: 'b1' });
+    expect(f.nativeElement.textContent).not.toContain('How does the material come?');
+    expect(f.nativeElement.textContent).toContain('Upload file');
   });
 
   it('workspace shows identity and tabs', async () => {

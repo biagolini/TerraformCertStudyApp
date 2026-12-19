@@ -1,3 +1,4 @@
+import { PacksService } from '../../core/services/packs.service';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -34,8 +35,8 @@ const NEW_BANK = '__new__';
         <p class="subtitle">{{ i18n.t('importExam.pageSubtitle') }}</p>
       </header>
 
-      <section class="step" [attr.aria-label]="i18n.t('importHub.chooseTitle')">
-        <h3>{{ i18n.t('importHub.chooseTitle') }}</h3>
+      <section class="step" [attr.aria-label]="i18n.tt('importHub.chooseTitle', studyTrack())">
+        <h3>{{ i18n.tt('importHub.chooseTitle', studyTrack()) }}</h3>
         <div class="target">
           <label class="ui-field">
             <span>{{ i18n.t('banks.author') }} *</span>
@@ -55,19 +56,19 @@ const NEW_BANK = '__new__';
             }
           </label>
           <label class="ui-field">
-            <span>{{ i18n.t('importHub.exam') }} *</span>
+            <span>{{ i18n.tt('importHub.exam', studyTrack()) }} *</span>
             <select class="ui-input" [ngModel]="bankChoice()" (ngModelChange)="bankChoice.set($event)" [disabled]="!author().trim()">
-              <option value="" disabled>{{ i18n.t('importHub.chooseExam') }}</option>
+              <option value="" disabled>{{ i18n.tt('importHub.chooseExam', studyTrack()) }}</option>
               @for (b of authorBanks(); track b.id) {
                 <option [value]="b.id">{{ b.version || i18n.t('banks.noVersion') }}</option>
               }
-              <option [value]="NEW_BANK">+ {{ i18n.t('importHub.newExam') }}</option>
+              <option [value]="NEW_BANK">+ {{ i18n.tt('importHub.newExam', studyTrack()) }}</option>
             </select>
           </label>
           @if (bankChoice() === NEW_BANK) {
             <label class="ui-field">
-              <span>{{ i18n.t('importHub.newExamName') }} *</span>
-              <input class="ui-input" type="text" [ngModel]="newExamName()" (ngModelChange)="newExamName.set($event)" maxlength="120" [placeholder]="i18n.t('banks.versionPlaceholder')" />
+              <span>{{ i18n.tt('importHub.newExamName', studyTrack()) }} *</span>
+              <input class="ui-input" type="text" [ngModel]="newExamName()" (ngModelChange)="newExamName.set($event)" maxlength="120" [placeholder]="i18n.tt('banks.versionPlaceholder', studyTrack())" />
             </label>
           }
         </div>
@@ -83,7 +84,7 @@ const NEW_BANK = '__new__';
         @if (importService.loading()) {
           <p class="subtitle">{{ i18n.t('common.loading') }}</p>
         } @else if (history().length === 0) {
-          <p class="subtitle">{{ i18n.t('importHub.historyEmpty') }}</p>
+          <p class="subtitle">{{ i18n.tt('importHub.historyEmpty', studyTrack()) }}</p>
         }
         @for (h of history(); track h.bankId) {
           <article class="history-card">
@@ -97,7 +98,7 @@ const NEW_BANK = '__new__';
               } @else {
                 <div class="history-title">
                   <span class="author"><app-icon name="user" size="14" /> {{ h.author || i18n.t('banks.noAuthor') }}</span>
-                  <strong>{{ i18n.t('importHub.deletedExam') }}</strong>
+                  <strong>{{ i18n.tt('importHub.deletedExam', studyTrack()) }}</strong>
                 </div>
               }
             </div>
@@ -259,6 +260,8 @@ const NEW_BANK = '__new__';
 })
 export class ImportHubPageComponent {
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
   protected readonly importService = inject(ImportExamService);
   private readonly authors = inject(AuthorsService);
   private readonly banks = inject(BanksService);

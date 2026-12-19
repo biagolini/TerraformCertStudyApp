@@ -48,7 +48,7 @@ import { IconComponent } from './shared/components/icon.component';
               </svg>
             </span>
             <span class="brand-text">
-              <span class="brand-title">Cert Study</span>
+              <span class="brand-title">Studium</span>
               <span class="brand-subtitle">{{ i18n.t('app.tagline') }}</span>
             </span>
           </a>

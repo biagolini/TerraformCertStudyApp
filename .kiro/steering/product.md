@@ -4,7 +4,7 @@ inclusion: always
 
 # Product Context
 
-Cert Study Assistant is a deployed AI study app for IT certification exams: an Angular 21 SPA plus a Terraform-managed AWS serverless backend. Users add exam questions (by hand, pasted ready-made, or bulk-imported from an exam file), get structured Markdown reviews generated via Amazon Bedrock, organize everything by certification (`Pack` in code), take timed mock exams, write study notes with an AI copilot, and export as Markdown. Data is partitioned per Cognito user (`USER#{sub}`).
+Studium (formerly Cert Study Assistant) is a deployed AI study app for IT certification exams and public-service exams (civil service and other public selection exams, in any country): an Angular 21 SPA plus a Terraform-managed AWS serverless backend. Users add exam questions (by hand, pasted ready-made, or bulk-imported from an exam file), get structured Markdown reviews generated via Amazon Bedrock, organize everything by certification (`Pack` in code), take timed mock exams, write study notes with an AI copilot, and export as Markdown. Data is partitioned per Cognito user (`USER#{sub}`).
 
 This file only carries context that should influence decisions. Feature and architecture detail lives in `README.md` and `docs/` (see `workflow.md` for the index).
 
@@ -12,6 +12,7 @@ This file only carries context that should influence decisions. Feature and arch
 
 - **Independent.** A free, open study tool, not affiliated with, endorsed by, or built for any course provider, training company, practice-exam vendor, or instructor. Never recommend, cite, or name one anywhere: code, comments, tests, i18n strings, docs, examples, design-system files, or commit messages. Describe sources generically ("a practice-exam HTML export", "some Markdown exports").
 - **The repo is public.** User data that ends up in the repo (design-system captures, fixtures, test values) is replaced with generic placeholders: bank authors become "Instructor A/B" with example.com links, file names become "my-export", emails are masked. The certification a user happens to be studying is user data too: use neutral examples, never one taken from their data.
+- **Personal use, tiny scale.** The author is the main user and expects fewer than 3 users in total. The app can sit idle for days, so serverless and low-cost options are always preferred and cost outranks scale or redundancy (see `workflow.md`).
 - **Self-hosted, self-managed.** Each student deploys the app to their own AWS account and owns everything in it (notes, questions, attempts, and the infrastructure). Keeping it secure, updated, backed up, and within budget is the student's responsibility; the maintainers provide the code as is, with no responsibility for failures, bugs, data loss, or costs.
 - **Goal.** An open study companion: writing study notes, building and taking mock exams from your own questions, and creating, importing, and sharing those questions.
 

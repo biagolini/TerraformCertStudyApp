@@ -14,6 +14,9 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import { Pack } from '../../core/models/pack.model';
 import { CertificationDialogComponent } from '../packs/certification-dialog.component';
 import { examPath } from '../../core/utils/routes.util';
+import { STUDY_TRACKS, StudyTrack, trackConfig, trackOf } from '../../core/models/study-track.model';
+import { INTERFACE_LANGUAGES } from '../../core/models/i18n.model';
+import { SettingsService } from '../../core/services/settings.service';
 
 type DialogState = { mode: 'new'; preset: CatalogEntry | null } | { mode: 'edit'; pack: Pack } | null;
 
@@ -34,17 +37,20 @@ const STRIP_SIZE = 4;
   imports: [IconComponent, FormsModule, RouterLink, CertificationDialogComponent],
   template: `
     <div class="ui-page">
-      <header class="ui-page-head">
-        <div>
-          <h1>{{ i18n.t('home.title') }}</h1>
-          <p>{{ i18n.t('home.subtitle') }}</p>
-        </div>
-        @if (packs.packs().length === 0) {
-          <button type="button" class="ui-btn ui-btn-primary" (click)="openNew(null)"><app-icon name="plus" /> {{ i18n.t('home.addCertification') }}</button>
-        }
-      </header>
+      <!-- The goal chooser is a page of its own: a "My certifications" heading above it would answer the question before it is asked. -->
+      @if (!showGoalChooser()) {
+        <header class="ui-page-head">
+          <div>
+            <h1>{{ i18n.tt('home.title', goal()) }}</h1>
+            <p>{{ i18n.tt('home.subtitle', goal()) }}</p>
+          </div>
+          @if (packs.packs().length === 0) {
+            <button type="button" class="ui-btn ui-btn-primary" (click)="openNew(null)"><app-icon name="plus" /> {{ i18n.tt('home.addCertification', goal()) }}</button>
+          }
+        </header>
+      }
 
-      @if (packs.packs().length === 0 && strip().length > 0) {
+      @if (!showGoalChooser() && config().showCatalog && packs.packs().length === 0 && strip().length > 0) {
         <section class="suggest" [class.collapsed]="collapsed()" [attr.aria-label]="i18n.t('home.suggestedTitle')">
           <div class="suggest-head">
             <span class="suggest-icon" aria-hidden="true"><app-icon name="sparkles" size="18" /></span>
@@ -93,12 +99,33 @@ const STRIP_SIZE = 4;
         </section>
       }
 
-      @if (packs.packs().length === 0) {
+      @if (showGoalChooser()) {
+        <section class="ui-empty empty goal" [attr.aria-label]="i18n.t('home.goalTitle')">
+          <span class="empty-icon" aria-hidden="true"><app-icon name="target" size="28" /></span>
+          <h3>{{ i18n.t('home.goalTitle') }}</h3>
+          <p>{{ i18n.t('home.goalBody') }}</p>
+          <div class="ui-segmented" role="radiogroup" [attr.aria-label]="i18n.t('settings.interfaceLanguage')">
+            @for (lang of interfaceLanguages; track lang.code) {
+              <button type="button" role="radio" [attr.aria-checked]="i18n.lang() === lang.code" [class.on]="i18n.lang() === lang.code" (click)="settings.setInterfaceLanguage(lang.code)">{{ lang.label }}</button>
+            }
+          </div>
+          <div class="quick">
+            @for (t of goalOptions; track t) {
+              <button type="button" class="quick-card" (click)="chooseGoal(t)">
+                <strong>{{ i18n.t('studyGoal.name_' + t) }}</strong>
+                <span class="ui-muted mini-desc">{{ i18n.t('studyGoal.hint_' + t) }}</span>
+                <span class="quick-foot"><span></span><span>{{ i18n.t('home.start') }} <app-icon name="chevron-right" /></span></span>
+              </button>
+            }
+          </div>
+          <p class="ui-faint">{{ i18n.t('home.goalLater') }}</p>
+        </section>
+      } @else if (packs.packs().length === 0) {
         <section class="ui-empty empty">
           <span class="empty-icon" aria-hidden="true"><app-icon name="award" size="28" /></span>
-          <h3>{{ i18n.t('home.emptyTitle') }}</h3>
-          <p>{{ i18n.t('home.emptyBody') }}</p>
-          @if (quickStart().length > 0) {
+          <h3>{{ i18n.tt('home.emptyTitle', goal()) }}</h3>
+          <p>{{ i18n.tt('home.emptyBody', goal()) }}</p>
+          @if (config().showCatalog && quickStart().length > 0) {
             <div class="quick">
               @for (e of quickStart(); track e.id) {
                 <button type="button" class="quick-card" [disabled]="adding() === e.id" (click)="quickAdd(e)">
@@ -117,21 +144,25 @@ const STRIP_SIZE = 4;
             </div>
           }
           <div class="ui-actions">
-            <button type="button" class="ui-btn ui-btn-primary" (click)="openNew(null)"><app-icon name="plus" /> {{ i18n.t('home.addCertification') }}</button>
-            <button type="button" class="ui-btn ui-btn-soft" [disabled]="loadingStarter()" (click)="loadStarter()">
-              <app-icon name="sparkles" /> {{ loadingStarter() ? i18n.t('common.loading') : i18n.t('home.loadStarter') }}
-            </button>
+            <button type="button" class="ui-btn ui-btn-primary" (click)="openNew(null)"><app-icon name="plus" /> {{ i18n.tt('home.addCertification', goal()) }}</button>
+            @if (config().showStarterKit) {
+              <button type="button" class="ui-btn ui-btn-soft" [disabled]="loadingStarter()" (click)="loadStarter()">
+                <app-icon name="sparkles" /> {{ loadingStarter() ? i18n.t('common.loading') : i18n.t('home.loadStarter') }}
+              </button>
+            }
           </div>
-          <p class="ui-faint">{{ i18n.t('home.starterHint') }}</p>
+          @if (config().showStarterKit) {
+            <p class="ui-faint">{{ i18n.t('home.starterHint') }}</p>
+          }
         </section>
       } @else {
         <section class="active" [attr.aria-label]="i18n.t('home.activeStudies')">
           <div class="active-head">
             <label class="ui-search">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M11 18a7 7 0 100-14 7 7 0 000 14zm9 2l-4-4"/></svg>
-              <input class="ui-input" type="search" [ngModel]="query()" (ngModelChange)="query.set($event)" [placeholder]="i18n.t('common.search')" [attr.aria-label]="i18n.t('home.searchMine')" />
+              <input class="ui-input" type="search" [ngModel]="query()" (ngModelChange)="query.set($event)" [placeholder]="i18n.t('common.search')" [attr.aria-label]="i18n.tt('home.searchMine', goal())" />
             </label>
-            <button type="button" class="ui-btn ui-btn-soft ui-btn-icon add-inline" (click)="openNew(null)" [attr.aria-label]="i18n.t('home.addCertification')" [title]="i18n.t('home.addCertification')"><app-icon name="plus" size="18" /></button>
+            <button type="button" class="ui-btn ui-btn-soft ui-btn-icon add-inline" (click)="openNew(null)" [attr.aria-label]="i18n.tt('home.addCertification', goal())" [title]="i18n.tt('home.addCertification', goal())"><app-icon name="plus" size="18" /></button>
             <span class="ui-faint push">{{ i18n.t('home.activeCount', { shown: cards().length, total: packs.packs().length }) }}</span>
           </div>
           <div class="ui-grid study-grid">
@@ -143,6 +174,9 @@ const STRIP_SIZE = 4;
                   </span>
                   <div class="study-title">
                     <div class="ui-chip-row">
+                      @if (mixedTracks()) {
+                        <span class="ui-chip">{{ i18n.t('studyGoal.short_' + card.track) }}</span>
+                      }
                       @if (card.pack.code) {
                         <span class="ui-chip mono">{{ card.pack.code }}</span>
                       }
@@ -152,7 +186,7 @@ const STRIP_SIZE = 4;
                     </div>
                     <h3>{{ card.pack.name }}</h3>
                   </div>
-                  <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" (click)="openEdit(card.pack)" [attr.aria-label]="i18n.t('home.editCertification') + ': ' + card.pack.name" [title]="i18n.t('home.editCertification')"><app-icon name="more-vertical" size="18" /></button>
+                  <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" (click)="openEdit(card.pack)" [attr.aria-label]="i18n.tt('home.editCertification', card.track) + ': ' + card.pack.name" [title]="i18n.tt('home.editCertification', card.track)"><app-icon name="more-vertical" size="18" /></button>
                 </div>
                 @if (card.pack.description) {
                   <p class="ui-muted ui-clamp-2 desc">{{ card.pack.description }}</p>
@@ -191,6 +225,7 @@ const STRIP_SIZE = 4;
       <app-certification-dialog
         [pack]="d.mode === 'edit' ? d.pack : null"
         [preset]="d.mode === 'new' ? d.preset : null"
+        [defaultTrack]="goal()"
         (cancelled)="dialog.set(null)"
         (saved)="onSaved($event.pack, $event.created)"
         (deleted)="dialog.set(null)"
@@ -467,6 +502,20 @@ export class HomePageComponent {
   private readonly starter = inject(StarterKitService);
   private readonly router = inject(Router);
   protected readonly i18n = inject(I18nService);
+  protected readonly settings = inject(SettingsService);
+
+  protected readonly interfaceLanguages = INTERFACE_LANGUAGES;
+  protected readonly goalOptions = STUDY_TRACKS;
+
+  /** The profile's goal drives Home (there is no single container here). */
+  readonly goal = computed(() => this.profile.goal());
+  readonly config = computed(() => trackConfig(this.goal()));
+  /** First login only: no goal chosen and nothing created yet. A student who
+   * already has containers is treated as certification silently and can
+   * change the goal in Profile (docs/study-tracks.md, section 3.2). */
+  readonly showGoalChooser = computed(() => this.packs.loaded() && !this.profile.goalChosen() && this.packs.packs().length === 0);
+  /** Track chips on the cards only help when both kinds are listed. */
+  readonly mixedTracks = computed(() => new Set(this.packs.packs().map((p) => trackOf(p))).size > 1);
 
   readonly dialog = signal<DialogState>(null);
   readonly adding = signal<string | null>(null);
@@ -497,7 +546,6 @@ export class HomePageComponent {
     const q = this.query().trim().toLowerCase();
     const questionCounts = countBy(this.questions.allQuestions(), (x) => x.packId);
     const bankCounts = countBy(this.banks.all(), (x) => x.packId);
-    const noteCounts = countBy(this.notes.all(), (x) => x.packId);
     const attemptCounts = countBy(this.attempts.finishedAttempts(), (x) => x.packId);
     return [...this.packs.packs()]
       .filter((p) => !q || `${p.code ?? ''} ${p.name}`.toLowerCase().includes(q))
@@ -506,8 +554,10 @@ export class HomePageComponent {
         pack,
         questions: questionCounts.get(pack.id) ?? 0,
         banks: bankCounts.get(pack.id) ?? 0,
-        notes: noteCounts.get(pack.id) ?? 0,
+        // Shared notes (all, a provider, several certifications) count in every certification they show in.
+        notes: this.notes.countFor(pack),
         attempts: attemptCounts.get(pack.id) ?? 0,
+        track: trackOf(pack),
         status: this.profile.statusOf(this.profile.trackKey(pack)),
       }));
   });
@@ -525,6 +575,10 @@ export class HomePageComponent {
     } catch {
       /* storage unavailable: the choice lasts for this page view only */
     }
+  }
+
+  chooseGoal(goal: StudyTrack): void {
+    this.profile.setGoal(goal);
   }
 
   openNew(preset: CatalogEntry | null): void {

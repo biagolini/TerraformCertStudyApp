@@ -1,5 +1,8 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
-import { Note, NoteVersion, countWords, noteExcerpt } from '../models/note.model';
+import { Note, NoteScope, NoteVersion, countWords, noteExcerpt } from '../models/note.model';
+import { hasAssociation, noteInPack, normalizeScope, planPackDeletion as planNoteDeletion } from '../utils/note-scope.util';
+import { NoteDeletionSettings } from '../models/settings.model';
+import { Pack } from '../models/pack.model';
 import { PacksService } from './packs.service';
 import { StorageService } from './storage.service';
 import { newId } from '../utils/id.util';
@@ -21,10 +24,14 @@ export class NotesService {
 
   readonly all = computed(() => [...this.state()].sort((a, b) => b.updatedAt - a.updatedAt));
 
-  /** Notes of the active certification, most recently edited first. */
+  /** Ids of the certifications that exist, for resolving note scopes (a link to a deleted one does not count). */
+  readonly packIds = computed(() => new Set(this.packs.packs().map((p) => p.id)));
+
+  /** Notes shown in the active certification (see note-scope.util.ts), most recently edited first. */
   readonly notes = computed(() => {
-    const packId = this.packs.activePack().id;
-    return this.all().filter((n) => n.packId === packId);
+    const pack = this.packs.activePack();
+    const existing = this.packIds();
+    return this.all().filter((n) => noteInPack(n, pack, existing));
   });
 
   constructor() {
@@ -37,16 +44,20 @@ export class NotesService {
     return this.state().find((n) => n.id === id);
   }
 
-  countFor(packId: string): number {
-    return this.state().filter((n) => n.packId === packId).length;
+  /** Notes shown in one certification. */
+  countFor(pack: Pick<Pack, 'id' | 'provider'>): number {
+    const existing = this.packIds();
+    return this.state().filter((n) => noteInPack(n, pack, existing)).length;
   }
 
-  /** Creates the metadata row immediately and the body on the first save. */
-  async create(packId: string, title: string, body = '', tags: string[] = []): Promise<Note> {
+  /** Creates the metadata row immediately and the body on the first save. A
+   * note always starts with an association (the caller passes one). */
+  async create(scope: NoteScope, title: string, body = '', tags: string[] = []): Promise<Note> {
+    if (!hasAssociation(scope)) throw new Error('A note needs at least one association.');
     const now = Date.now();
     const note: Note = {
       id: newId(),
-      packId,
+      scope: normalizeScope(scope)!,
       title: title.trim() || 'Untitled note',
       tags,
       excerpt: noteExcerpt(body),
@@ -63,19 +74,28 @@ export class NotesService {
     return note;
   }
 
-  updateMeta(id: string, patch: Partial<Pick<Note, 'title' | 'tags'>>): void {
+  updateMeta(id: string, patch: Partial<Pick<Note, 'title' | 'tags' | 'scope'>>): void {
+    if (patch.scope !== undefined && !hasAssociation(patch.scope)) throw new Error('A note needs at least one association.');
     this.persist(
-      this.state().map((n) =>
-        n.id === id
-          ? {
-              ...n,
-              ...(patch.title !== undefined ? { title: patch.title.trim() || n.title } : {}),
-              ...(patch.tags !== undefined ? { tags: normalizeTags(patch.tags) } : {}),
-              updatedAt: Date.now(),
-            }
-          : n,
-      ),
+      this.state().map((n) => {
+        if (n.id !== id) return n;
+        const next: Note = {
+          ...n,
+          ...(patch.title !== undefined ? { title: patch.title.trim() || n.title } : {}),
+          ...(patch.tags !== undefined ? { tags: normalizeTags(patch.tags) } : {}),
+          ...(patch.scope !== undefined ? { scope: normalizeScope(patch.scope)! } : {}),
+          updatedAt: Date.now(),
+        };
+        // The legacy single-certification link goes once a scope is set, so there is one source of truth.
+        if (patch.scope !== undefined) delete next.packId;
+        return next;
+      }),
     );
+  }
+
+  /** What deleting a certification would do to the notes, under the user's settings. */
+  planPackDeletion(packId: string, settings: NoteDeletionSettings) {
+    return planNoteDeletion(this.state(), packId, this.packIds(), settings);
   }
 
   /** Returns the cached body, or fetches it. Empty string for a note that has none yet. */

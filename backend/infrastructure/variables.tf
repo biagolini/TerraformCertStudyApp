@@ -30,7 +30,7 @@ variable "environment" {
 }
 
 variable "domain_name" {
-  description = "Custom domain for CloudFront (e.g., cert.yourdomain.com)"
+  description = "Custom domain for CloudFront (e.g., studium.yourdomain.com)"
   type        = string
 }
 

@@ -10,12 +10,12 @@ Questions are the largest, most structured, and most actively-evolving entity (t
 
 | pk | sk | `data` payload |
 |----|----|-----------------|
-| `USER#{sub}` | `SETTINGS` | `AppSettings` (theme, models, activePackId, languages, review/quiz defaults, workspace tab order) |
-| `USER#{sub}` | `PROFILE` | `StudentProfile` (identity, interests, per-certification track status, accommodation default) — see `frontend/src/app/core/models/profile.model.ts` |
-| `USER#{sub}` | `PACK#{id}` | `Pack`, i.e. a **certification** (name, code, provider, level, domains, timing, pass mark, catalog id, color, export intros) — see `frontend/src/app/core/models/pack.model.ts` |
+| `USER#{sub}` | `SETTINGS` | `AppSettings` (theme, models, activePackId, languages, review/quiz defaults, workspace tab order, `noteDeletion`: what deleting a certification does to its notes, read by the data Lambda) |
+| `USER#{sub}` | `PROFILE` | `StudentProfile` (identity, interests, per-certification track status, accommodation default, optional `studyGoal`: `certification` or `concurso`, unset = not chosen yet) — see `frontend/src/app/core/models/profile.model.ts` |
+| `USER#{sub}` | `PACK#{id}` | `Pack`, i.e. a **certification** or a **concurso** (name, code, provider, level, domains, timing, pass mark, catalog id, color, export intros; optional `track`, unset = `certification`, and for a concurso `examBoard`, `agency`, `position`, `examDate`; see `docs/study-tracks.md`) — see `frontend/src/app/core/models/pack.model.ts` |
 | `USER#{sub}` | `BANK#{id}` | `QuestionBank`, one practice exam of the certification (packId, author, version, sourceUrl, description; no separate name) — see `frontend/src/app/core/models/bank.model.ts` |
 | `USER#{sub}` | `AUTHOR#{id}` | `BankAuthor`, who writes question banks (name, url, notes), shared by every certification. Banks keep the author's name as text; renaming or deleting an author rewrites those banks — see `frontend/src/app/core/models/author.model.ts` |
-| `USER#{sub}` | `NOTE#{id}` | `Note` metadata (packId, title, tags, excerpt, wordCount); the body is in S3 (below) — see `frontend/src/app/core/models/note.model.ts` |
+| `USER#{sub}` | `NOTE#{id}` | `Note` metadata (scope, title, tags, excerpt, wordCount); the body is in S3 (below). `scope` is `{ all, providers, packIds }` (where the note shows up); notes saved before it existed carry a `packId` instead, which the app ignores and drops on the next scope write — see `frontend/src/app/core/models/note.model.ts` |
 | `USER#{sub}` | `SCRIPT#{id}` | `Script` (transcript summary, with `packId`) — see `frontend/src/app/core/models/script.model.ts` |
 | `USER#{sub}` | `CHAT#{id}` | `ChatSession` (messages + summary, with `packId`) — see `frontend/src/app/core/models/chat.model.ts` |
 | `USER#{sub}` | `IMPORTJOB#{id}` | Bulk exam-import job status (below) |
@@ -58,6 +58,17 @@ Tracks a [bulk exam import](./question-import-pipeline.md) across both pipeline 
                         // the most recent phase run, `preview` is a short snippet of the
                         // source text so the user can locate the question in their
                         // original file (Phase 1 failures only — Phase 2 failures have no preview)
+  // Exam-paper imports only (paperMode 'exam-paper', see question-import-pipeline.md):
+  paperMode?: 'exam-paper';
+  answerKeyUploads?: Array<{ filename: string; kind: 'preliminary' | 'final' | 'rectified'; uploadKey: string }>;
+  paperFile?: string;     // 'source/{jobId}/paper.pdf', the stored paper
+  paperVersion?: { booklet: string | null; type: number | null }; // read from the paper cover
+  answerKey?: {
+    keys: Array<{ kind; filename; fileKey: string; blocks: Array<{ code; name; type; page; answers: Record<number, string> }> }>;
+    versions: Array<{ id: string; code: string | null; name: string | null; type: number | null }>;
+    appliedVersion: string | null; // version id applied to the drafts
+    warnings: string[];            // e.g. 'count-mismatch:49/50', 'version-not-found'
+  };
 }
 // native top-level attributes (sibling to pk/sk/data):
 processedCount: number; // atomic ADD from import-extract or import-explain
@@ -148,10 +159,25 @@ export interface Question {
                         // shown alongside the alternatives' comments (review
                         // viewer) or gated behind the same reveal-after-
                         // answering state (quiz runner) — never before them
+  correctedByUser?: boolean; // set by POST /data/questions/{id}/correction
+                        // (the "Suggest correction" flow); absent = never corrected
+  // Exam-paper imports only (absent on every other question):
+  status?: 'valid' | 'annulled' | 'outdated' | 'answer-changed'; // absent = valid;
+                        // annulled questions are left out of mock exams
+  answerSource?: 'official-key' | 'student' | 'inferred'; // only the first two show as official
+  disregarded?: 'outdated' | 'out-of-scope' | 'other'; // set by the student: the question does not
+                        // count (left out of scores, new mock exams and, by default, exports); absent = counts
+  source?: {
+    paperFile?: string; paperPage?: number;        // 'source/{jobId}/paper.pdf' and 1-based page
+    answerKeyFile?: string; answerKeyPage?: number; answerKeyKind?: 'preliminary' | 'final' | 'rectified';
+    questionNumber?: number;                       // number of the question on the paper
+  };
 }
 ```
 
 Whether a question is single- or multiple-answer is never stored as a flag — it's always derived from `alternatives.filter(a => a.isCorrect).length`.
+
+**Source PDFs.** `source.paperFile` / `source.answerKeyFile` are 3-segment asset keys `source/{jobId}/{file}.pdf`, presigned by `GET /data/assets/presign` to `sources/{sub}/{jobId}/{file}` in the private assets bucket (no lifecycle expiry). They are deleted with the bank, the container, or an import job that never produced a question.
 
 **Image references.** `![alt](key)` in `stem`/`text`/`comment` is a relative S3 key, always `{jobId}/{questionId}/{filename}` (3 segments — validated server-side on every read), resolved to a presigned GET URL at render time. `jobId` is the actual import job for bulk-imported images, or a freshly minted id standing in for both segments for a manually-attached image (see [import pipeline doc](./question-import-pipeline.md)) — the app never distinguishes the two once the reference is written into a question.
 
@@ -219,6 +245,10 @@ export interface QuizAttemptAnswer {
   timeSpentSeconds: number;
   markedForReview: boolean;
   tutor?: { role: 'user' | 'assistant'; content: string; at: number }[]; // AI tutor Q&A about this question
+  scoreOverride?: 'correct' | 'incorrect' | 'unanswered'; // set when the question was fixed with "Suggest
+                        // correction" during the attempt; wins over grading by letters
+  excluded?: boolean;   // the student disregarded the question during the attempt:
+                        // left out of totalScore and maxScore
 }
 
 export interface QuizAttempt {

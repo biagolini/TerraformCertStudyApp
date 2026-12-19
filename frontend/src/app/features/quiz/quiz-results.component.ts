@@ -1,7 +1,9 @@
+import { PacksService } from '../../core/services/packs.service';
 import { IconComponent } from '../../shared/components/icon.component';
 import { TutorDialogComponent } from '../tutor/tutor-dialog.component';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { DomainBadgeComponent } from '../../shared/components/domain-badge.component';
+import { QuestionCorrectionComponent } from './question-correction.component';
 import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.component';
 import { Question } from '../../core/models/question.model';
 import { QuizAnswer } from '../../core/models/quiz.model';
@@ -27,7 +29,7 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
 @Component({
   selector: 'app-quiz-results',
   standalone: true,
-  imports: [IconComponent, DomainBadgeComponent, MarkdownRendererComponent, TutorDialogComponent],
+  imports: [IconComponent, DomainBadgeComponent, MarkdownRendererComponent, TutorDialogComponent, QuestionCorrectionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="results-card">
@@ -46,8 +48,9 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
         <div class="score-meta">
           <p>{{ i18n.t('quizResults.correctOutOf') }} <strong>{{ formatScore(score().correct) }}</strong> / <strong>{{ score().total }}</strong></p>
           @if (partialCredit()) { <p>{{ i18n.t('quizResults.partialCreditNote') }}</p> }
+          @if (excludedCount() > 0) { <p>{{ i18n.t('quizResults.excludedNote', { count: excludedCount() }) }}</p> }
           @if (weakestDomain(); as w) {
-            <p>{{ i18n.t('quizResults.weakestDomain') }} <strong>{{ w.domain }}</strong> ({{ formatScore(w.correct) }}/{{ w.total }})</p>
+            <p>{{ i18n.tt('quizResults.weakestDomain', studyTrack()) }} <strong>{{ w.domain }}</strong> ({{ formatScore(w.correct) }}/{{ w.total }})</p>
           }
           <p>{{ i18n.t('quizResults.totalTime') }} <strong>{{ formatClockValue(totalTime()) }}</strong></p>
         </div>
@@ -80,12 +83,12 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
       }
 
       @if (domainBreakdown().length > 0) {
-        <span class="ui-label">{{ i18n.t('quizResults.byDomain') }}</span>
+        <span class="ui-label">{{ i18n.tt('quizResults.byDomain', studyTrack()) }}</span>
         <div class="domain-table-wrap">
           <table class="domain-table">
             <thead>
               <tr>
-                <th scope="col">{{ i18n.t('quizResults.colDomain') }}</th>
+                <th scope="col">{{ i18n.tt('quizResults.colDomain', studyTrack()) }}</th>
                 <th scope="col">{{ i18n.t('quizResults.colAttempted') }}</th>
                 <th scope="col">{{ i18n.t('quizResults.colScore') }}</th>
                 <th scope="col">{{ i18n.t('quizResults.colTime') }}</th>
@@ -167,6 +170,7 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
                     <app-markdown-renderer [source]="row.question.generalComment" />
                   </div>
                 }
+                <app-question-correction [question]="row.question" />
                 <div class="row-actions">
                   <span class="ui-faint"><app-icon name="clock" size="14" /> {{ formatClockValue(timeFor(row.question.id)) }}</span>
                   <span class="row-actions-right">
@@ -273,6 +277,8 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
 export class QuizResultsComponent {
   protected readonly quiz = inject(QuizService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
   private readonly banks = inject(BanksService);
 
   /** Same author/version line the setup shows for a paused session. */
@@ -295,6 +301,7 @@ export class QuizResultsComponent {
     const pct = this.scorePercent();
     return Number.isInteger(pct) ? String(pct) : pct.toFixed(2);
   });
+  protected readonly excludedCount = computed(() => (this.quiz.lastAttempt()?.answers ?? []).filter((a) => a.excluded).length);
   protected readonly partialCredit = computed(() => this.quiz.lastAttempt()?.partialCredit ?? false);
   protected readonly showTimeLimitScore = signal(false);
   protected readonly timeLimitScore = computed(() => {

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { BACKUP_TABLES, BackupService, BackupTable } from '../../core/services/backup.service';
 import { StorageService } from '../../core/services/storage.service';
+import { noteInPack } from '../../core/utils/note-scope.util';
 import { PacksService } from '../../core/services/packs.service';
 import { sameAuthorName } from '../../core/models/author.model';
 import { IconComponent } from '../../shared/components/icon.component';
@@ -133,7 +134,8 @@ export class BackupPageComponent {
       banks: banks.length,
       authors: packId ? authors.filter((a) => banks.some((b) => sameAuthorName(b.author, a.name))).length : authors.length,
       questions: inPack(this.storage.getQuestions()),
-      notes: inPack(this.storage.getNotes()),
+      // Same rule as BackupService.collections: the notes shown in that certification, shared ones included.
+      notes: packId ? this.notesInPack(packId) : this.storage.getNotes().length,
       transcripts: inPack(this.storage.getScripts()),
       chats: inPack(this.storage.getChats()),
       attempts: attempts === null ? null : packId ? attempts.filter((id) => id === packId).length : attempts.length,
@@ -142,6 +144,13 @@ export class BackupPageComponent {
     };
     return BACKUP_TABLES.filter((name) => !packId || (name !== 'settings' && name !== 'profile')).map((name) => ({ name, count: counts[name] }));
   });
+
+  private notesInPack(packId: string): number {
+    const packs = this.storage.getPacks();
+    const pack = packs.find((p) => p.id === packId);
+    const existing = new Set(packs.map((p) => p.id));
+    return pack ? this.storage.getNotes().filter((n) => noteInPack(n, pack, existing)).length : 0;
+  }
 
   constructor() {
     // Attempts are not part of the main /data payload; count them once.
@@ -161,7 +170,7 @@ export class BackupPageComponent {
 
   private fileStem(): string {
     const pack = this.scope() ? this.packs.getById(this.scope()!) : null;
-    return pack ? `cert-study-backup-${slugify(pack.code || pack.name)}` : 'cert-study-backup';
+    return pack ? `studium-backup-${slugify(pack.code || pack.name)}` : 'studium-backup';
   }
 
   private async run(what: 'all' | BackupTable, task: () => Promise<void>): Promise<void> {

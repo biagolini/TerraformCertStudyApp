@@ -2,7 +2,7 @@
 set -euo pipefail
 
 echo "=========================================="
-echo "  Frontend Deploy — Cert Study Assistant"
+echo "  Frontend Deploy — Studium"
 echo "=========================================="
 
 FRONTEND_DIR=$(cd "$FRONTEND_DIR" && pwd)

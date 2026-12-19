@@ -1,6 +1,7 @@
 import { Injectable, computed, inject } from '@angular/core';
 import { CertTrackStatus, EMPTY_PROFILE, StudentProfile } from '../models/profile.model';
 import { Pack, ProviderCategory } from '../models/pack.model';
+import { StudyTrack, isStudyTrack, resolveTrack } from '../models/study-track.model';
 import { StorageService } from './storage.service';
 
 /** The student profile (single `PROFILE` row). Reads straight from StorageService's signal. */
@@ -11,6 +12,14 @@ export class ProfileService {
   readonly profile = computed<StudentProfile>(() => ({ ...EMPTY_PROFILE, ...(this.storage.getProfile() ?? {}) }));
   readonly interests = computed(() => new Set<ProviderCategory>(this.profile().interests));
   readonly isEmpty = computed(() => this.storage.getProfile() === null);
+  /** The study goal in force: unset reads as 'certification' (see study-track.model.ts). */
+  readonly goal = computed<StudyTrack>(() => resolveTrack(this.profile().studyGoal));
+  /** Whether the student has chosen a goal; only the first-login chooser cares. */
+  readonly goalChosen = computed(() => isStudyTrack(this.profile().studyGoal));
+
+  setGoal(goal: StudyTrack): void {
+    this.save({ studyGoal: goal });
+  }
 
   save(patch: Partial<StudentProfile>): void {
     this.storage.saveProfile({ ...this.profile(), ...patch, updatedAt: Date.now() });

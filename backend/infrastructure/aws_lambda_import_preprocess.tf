@@ -8,6 +8,7 @@ resource "null_resource" "lambda_import_preprocess_build" {
   triggers = {
     code_hash = sha256(join("", [
       filesha256("${local.lambda_src_dir}/import_preprocess/app.py"),
+      filesha256("${local.lambda_src_dir}/shared/exam_paper.py"),
       filesha256("${local.lambda_src_dir}/import_preprocess/requirements.txt"),
     ]))
   }
@@ -21,6 +22,9 @@ resource "null_resource" "lambda_import_preprocess_build" {
         --target "$BUILD" --implementation cp --python-version 3.13 \
         --only-binary=:all: -r "${local.lambda_src_dir}/import_preprocess/requirements.txt" --quiet
       cp "${local.lambda_src_dir}/import_preprocess/app.py" "$BUILD/"
+      # Shared exam-paper logic (no layer: one plain module copied into each
+      # Lambda that uses it, see lambda/shared/exam_paper.py).
+      cp "${local.lambda_src_dir}/shared/exam_paper.py" "$BUILD/"
       find "$BUILD" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
       find "$BUILD" -name "*.pyc" -delete 2>/dev/null || true
       cd "$BUILD" && zip -qr "${local.lambda_build_dir}/import_preprocess.zip" .
@@ -49,6 +53,8 @@ resource "aws_lambda_function" "import_preprocess" {
     variables = {
       TABLE_NAME         = aws_dynamodb_table.data.name
       ASSETS_BUCKET_NAME = aws_s3_bucket.assets.id
+      # Reads an answer key with AI when code finds no answer list in it.
+      IMPORT_EXTRACT_LAMBDA_ARN = aws_lambda_function.import_extract.arn
     }
   }
 
@@ -89,6 +95,20 @@ resource "aws_iam_role_policy" "lambda_import_preprocess_access" {
         Effect   = "Allow"
         Action   = "s3:PutObject"
         Resource = "${aws_s3_bucket.assets.arn}/scratch/*"
+      },
+      {
+        # Answer-key fallback: import-extract owns the Bedrock call, usage
+        # record and budget check (see import_preprocess/app.py).
+        Effect   = "Allow"
+        Action   = "lambda:InvokeFunction"
+        Resource = aws_lambda_function.import_extract.arn
+      },
+      {
+        # Exam-paper imports keep the paper and answer-key PDFs the
+        # questions link to (copied from uploads/, which expires in 2 days).
+        Effect   = "Allow"
+        Action   = "s3:PutObject"
+        Resource = "${aws_s3_bucket.assets.arn}/sources/*"
       },
       {
         Effect = "Allow"

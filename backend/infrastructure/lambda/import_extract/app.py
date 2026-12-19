@@ -42,7 +42,9 @@ from botocore.exceptions import ClientError
 
 patch_all()
 
-from prompt import build_system_prompt, build_tool_schema
+from prompt import build_exam_paper_system_prompt, build_system_prompt, build_tool_schema
+
+import exam_paper  # copied in from lambda/shared at build time
 
 # ModelErrorException in particular is a known non-deterministic Nova Lite
 # glitch ("Model produced invalid sequence as part of ToolUse") that often
@@ -64,9 +66,12 @@ RETRYABLE_BEDROCK_ERRORS = {
 # backoff with jitter (jitter spreads out the 4 concurrent workers so they
 # don't all retry in lockstep and collide again) while staying well within
 # the Lambda's own timeout.
-MAX_CONVERSE_ATTEMPTS = 5
+# Raised after a real run: 7 papers processed at once (28 parallel calls)
+# left a third of the questions failed with ThrottlingException under the
+# old 5 attempts / 20 s cap. The worst case still fits the 300 s timeout.
+MAX_CONVERSE_ATTEMPTS = 7
 THROTTLE_BASE_DELAY_SECONDS = 3
-THROTTLE_MAX_DELAY_SECONDS = 20
+THROTTLE_MAX_DELAY_SECONDS = 30
 
 TABLE_NAME = os.environ["TABLE_NAME"]
 IMPORT_DRAFTS_TABLE_NAME = os.environ["IMPORT_DRAFTS_TABLE_NAME"]
@@ -184,7 +189,13 @@ def _strip_chrome_prefix(text, domain_names=None):
     return text
 
 
+# Draft fields only exam-paper chunks set (see _paper_fields).
+PAPER_DRAFT_FIELDS = ("questionNumber", "flags", "questionStatus", "answerSource", "source")
+
+
 def handler(event, context):
+    if event.get("mode") == "answer-key":
+        return _read_answer_key(event)
     chunk = event["chunk"]
     job_id = event["jobId"]
     sub = event["sub"]
@@ -246,6 +257,7 @@ def handler(event, context):
             "lettersRelabeled": extracted["lettersRelabeled"],
             "error": validation_error,
             "preview": preview,
+            **{k: extracted[k] for k in PAPER_DRAFT_FIELDS if k in extracted},
         })
         result = {
             "index": index,
@@ -280,15 +292,121 @@ def handler(event, context):
             "data": json.dumps(draft),
         }
     )
-    _increment_job_counters(pk, job_id, failed=failed)
+    if event.get("reExtract") and existing_data:
+        # A single-question re-extract replaces a draft the job already
+        # counted: only the failed count can change.
+        was_failed = existing_data.get("extractStatus") == "FAILED"
+        _adjust_failed_count(pk, job_id, (1 if failed else 0) - (1 if was_failed else 0))
+    else:
+        _increment_job_counters(pk, job_id, failed=failed)
     return result
+
+
+def _adjust_failed_count(pk, job_id, delta):
+    if delta:
+        table.update_item(
+            Key={"pk": pk, "sk": f"IMPORTJOB#{job_id}"},
+            UpdateExpression="ADD failedCount :d",
+            ExpressionAttributeValues={":d": delta},
+        )
+
+
+ANSWER_KEY_TOOL = {
+    "toolSpec": {
+        "name": "emit_answer_key",
+        "description": "Emit every answer list found in an official exam answer key.",
+        "inputSchema": {"json": {
+            "type": "object",
+            "properties": {
+                "versions": {
+                    "type": "array",
+                    "description": "One entry per answer list (per position, booklet or paper type).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "code": {"type": "string", "description": "Position or booklet code as printed (e.g. A08, 01). Empty when none."},
+                            "name": {"type": "string", "description": "Position or booklet name as printed. Empty when none."},
+                            "type": {"type": "integer", "description": "Paper type or version number (tipo), when printed."},
+                            "answers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "number": {"type": "integer"},
+                                        "answer": {"type": "string", "description": "The letter exactly as printed (A-E, C/E for true/false), or ANULADA when the question was annulled."},
+                                    },
+                                    "required": ["number", "answer"],
+                                },
+                            },
+                        },
+                        "required": ["answers"],
+                    },
+                }
+            },
+            "required": ["versions"],
+        }},
+    }
+}
+
+ANSWER_KEY_SYSTEM_PROMPT = """You read the plain text of an official exam answer key and list every answer exactly as printed. The text was extracted automatically from a PDF, so a table may come out as rows or columns of numbers and letters.
+- Emit one version per answer list (one per position, booklet or paper type). Copy codes, names and type numbers exactly as printed; leave them empty when the key has none.
+- For each question number, give the printed letter. Mark an annulled question as ANULADA. Never guess an answer that is not printed; leave that number out.
+- Do not add anything that is not in the text. You MUST call the emit_answer_key tool exactly once."""
+
+
+def _read_answer_key(event):
+    """Reads an answer key's text with the model when code found no
+    `NNN - L` blocks in it (import-preprocess's fallback). The result is
+    checked again in code: only numbers with a single valid letter or an
+    annulled marker are kept. Usage and the monthly budget are recorded
+    like any other extraction call."""
+    sub = event["sub"]
+    pk = f"USER#{sub}"
+    model_id = event.get("modelId") or DEFAULT_MODEL_ID
+    if _check_budget(pk):
+        return {"blocks": []}
+    response = _converse_with_retry(
+        modelId=model_id,
+        system=[{"text": ANSWER_KEY_SYSTEM_PROMPT}],
+        messages=[{"role": "user", "content": [{"text": "Answer key text:\n\n" + (event.get("keyText") or "")}]}],
+        toolConfig={"tools": [ANSWER_KEY_TOOL], "toolChoice": {"tool": {"name": "emit_answer_key"}}},
+        inferenceConfig={"maxTokens": 8192},
+    )
+    usage = response.get("usage") or {}
+    _write_usage_event(pk, model_id, usage, job_id=event.get("jobId"), packId=event.get("packId"), action="importAnswerKey")
+    _add_budget_spend(pk, _usage_cost_usd(model_id, usage))
+    data = {}
+    for block in response["output"]["message"]["content"]:
+        if "toolUse" in block:
+            data = block["toolUse"]["input"]
+    blocks = []
+    for v in data.get("versions") or []:
+        answers = {}
+        for a in v.get("answers") or []:
+            raw = str(a.get("answer") or "").strip().upper()
+            number = a.get("number")
+            if not isinstance(number, int) or number <= 0:
+                continue
+            if raw in ("A", "B", "C", "D", "E"):
+                answers[number] = raw
+            elif raw.startswith("ANUL") or raw in ("*", "X", "NULA"):
+                answers[number] = "*"
+        if answers:
+            blocks.append({
+                "code": (v.get("code") or "").strip().upper() or None,
+                "name": (v.get("name") or "").strip() or None,
+                "type": v.get("type") if isinstance(v.get("type"), int) else None,
+                "page": None,
+                "answers": answers,
+            })
+    return {"blocks": blocks}
 
 
 def _chunk_preview(chunk):
     """A short, human-locatable snippet for the job's failure report — lets
     the user find which question in their source file a failure refers to."""
     try:
-        if chunk["kind"] == "markdown":
+        if chunk["kind"] in ("markdown", "paper"):
             text = s3.get_object(Bucket=ASSETS_BUCKET_NAME, Key=chunk["textKey"])["Body"].read().decode("utf-8")
             return " ".join(text.split())[:140]
         page_count = len(chunk.get("pageKeys") or [])
@@ -538,9 +656,11 @@ def _extract_question(chunk, pk, sub, job_id, question_id, pack_id, model_id, hi
             "treat it as authoritative and apply it:\n" + hint
         )
 
+    is_paper = chunk.get("kind") == "paper"
+    system_prompt = build_exam_paper_system_prompt(domain_names) if is_paper else build_system_prompt(domain_names)
     response = _converse_with_retry(
         modelId=model_id,
-        system=[{"text": build_system_prompt(domain_names)}],
+        system=[{"text": system_prompt}],
         messages=[{"role": "user", "content": image_blocks + [{"text": user_text}]}],
         toolConfig={
             "tools": [build_tool_schema(domain_names)],
@@ -585,7 +705,9 @@ def _extract_question(chunk, pk, sub, job_id, question_id, pack_id, model_id, hi
         validation_error = "Extraction failed validation: empty stem"
     elif len(alternatives) < 2:
         validation_error = f"Extraction failed validation: only {len(alternatives)} usable alternative(s) (need at least 2)"
-    elif not any(a.get("isCorrect") for a in alternatives):
+    elif not is_paper and not any(a.get("isCorrect") for a in alternatives):
+        # A paper carries no answers: its answer comes from the key, applied
+        # below, and a missing one is a review flag, not a failed extraction.
         validation_error = "Extraction failed validation: no alternative marked correct"
     if validation_error:
         print(f"[validation-failure] question_id={question_id} reason={validation_error} raw={json.dumps(question_input)[:2000]}")
@@ -646,20 +768,27 @@ def _extract_question(chunk, pk, sub, job_id, question_id, pack_id, model_id, hi
     # via the review agent, which uses this as grounding rather than
     # relaying it uncritically — the "source" prefix keeps the two from
     # ever being confused for each other). See prompt.py's module docstring.
+    result_alternatives = [
+        {
+            "letter": a["letter"],
+            "text": a["text"],
+            "isCorrect": bool(a.get("isCorrect")),
+            "sourceComment": a["sourceComment"],
+        }
+        for a in alternatives
+    ]
+    paper_fields = {}
+    if is_paper:
+        stem, result_alternatives, paper_fields = _paper_fields(chunk, stem, result_alternatives)
+        source_general_comment = None
+
     return {
+        **paper_fields,
         "title": question_input.get("title") or "Imported question",
         "domain": _resolve_domain(question_input.get("domain"), domain_names),
         "language": _normalize_language_code(question_input.get("language")),
         "stem": stem,
-        "alternatives": [
-            {
-                "letter": a["letter"],
-                "text": a["text"],
-                "isCorrect": bool(a.get("isCorrect")),
-                "sourceComment": a["sourceComment"],
-            }
-            for a in alternatives
-        ],
+        "alternatives": result_alternatives,
         "sourceGeneralComment": source_general_comment,
         "images": images,
         "lettersRelabeled": letters_relabeled,
@@ -711,7 +840,45 @@ def _load_images(chunk):
     return blocks, used_keys
 
 
+def _paper_fields(chunk, stem, alternatives):
+    """Applies what code knows about a paper question: the shared base text
+    goes in front of the stem verbatim (it was never sent to the model, so
+    it cannot be altered or sent 12 times), the official answer comes from
+    the key, and damage flags send the reviewer to the PDF page."""
+    stem = exam_paper.strip_alternatives_from_stem(stem, alternatives)
+    shared_key = chunk.get("sharedTextKey")
+    if shared_key:
+        shared = s3.get_object(Bucket=ASSETS_BUCKET_NAME, Key=shared_key)["Body"].read().decode("utf-8").strip()
+        if shared:
+            stem = shared + "\n\n" + stem
+    flags = list(chunk.get("flags") or []) + exam_paper.damage_flags(stem, alternatives)
+    draft = {"alternatives": [{**a, "isCorrect": False} for a in alternatives], "flags": flags}
+    if chunk.get("hasKey"):
+        applied = exam_paper.apply_answer(draft, chunk.get("answer"))
+    else:
+        applied = {**draft, "flags": flags + ["answer-missing"], "questionStatus": "valid", "answerSource": None,
+                   "answerKeyFile": None, "answerKeyPage": None, "answerKeyKind": None, "answerReadBy": None}
+    fields = {
+        "questionNumber": chunk.get("number"),
+        "flags": sorted(set(applied["flags"])),
+        "questionStatus": applied["questionStatus"],
+        "answerSource": applied["answerSource"],
+        "source": {
+            "paperFile": chunk.get("paperFile"),
+            "paperPage": chunk.get("page"),
+            "answerKeyFile": applied["answerKeyFile"],
+            "answerKeyPage": applied["answerKeyPage"],
+            "answerKeyKind": applied["answerKeyKind"],
+            "answerReadBy": applied.get("answerReadBy"),
+        },
+    }
+    return stem, applied["alternatives"], fields
+
+
 def _build_user_text(chunk):
+    if chunk["kind"] == "paper":
+        text = s3.get_object(Bucket=ASSETS_BUCKET_NAME, Key=chunk["textKey"])["Body"].read().decode("utf-8")
+        return f"Question {chunk.get('number')} of the exam paper (plain PDF text):\n\n" + text
     if chunk["kind"] == "markdown":
         # Chunk text lives in scratch/ (not inline in the chunk itself) — a
         # raw markdown chunk per question, embedded directly in Step

@@ -2,8 +2,11 @@ import { Injectable, inject } from '@angular/core';
 import JSZip from 'jszip';
 import { StorageService } from './storage.service';
 import { NotesService } from './notes.service';
+import { noteInPack } from '../utils/note-scope.util';
 import { sameAuthorName } from '../models/author.model';
 
+// Kept from before the rename to Studium: it identifies the file format, not
+// the app, so backups taken under the old name stay recognizable.
 export const BACKUP_FORMAT = 'cert-study-backup';
 export const BACKUP_VERSION = 1;
 
@@ -58,7 +61,12 @@ export class BackupService {
    * banks, their authors, questions, notes, transcripts, chats and attempts. */
   async collections(packId: string | null, onProgress?: (done: number, total: number) => void): Promise<BackupCollections> {
     const inPack = <T extends { packId: string }>(items: T[]): T[] => (packId ? items.filter((i) => i.packId === packId) : items);
-    const noteList = inPack(this.storage.getNotes());
+    // A note belongs to a certification by its scope, so a one-certification
+    // backup also carries the notes it shares with others (all, a provider).
+    const pack = packId ? this.storage.getPacks().find((p) => p.id === packId) : undefined;
+    const existing = new Set(this.storage.getPacks().map((p) => p.id));
+    const allNotes = this.storage.getNotes();
+    const noteList = packId ? (pack ? allNotes.filter((n) => noteInPack(n, pack, existing)) : []) : allNotes;
     const notes = [];
     for (let i = 0; i < noteList.length; i++) {
       const note = noteList[i];
@@ -115,6 +123,6 @@ export class BackupService {
   }
 
   async download(onProgress?: (done: number, total: number) => void): Promise<void> {
-    this.save(await this.build(onProgress), `cert-study-backup-${today()}.json`);
+    this.save(await this.build(onProgress), `studium-backup-${today()}.json`);
   }
 }

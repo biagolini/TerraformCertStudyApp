@@ -1,3 +1,5 @@
+import { StudyTrack } from './study-track.model';
+
 export interface PackDomain {
   name: string;
   description: string;
@@ -78,6 +80,16 @@ export interface Pack {
   examDurationMinutes?: number;
   /** Extra time some candidates are entitled to (e.g. AWS's +30 min for non-native English speakers), in minutes. */
   accommodationMinutes?: number;
+  /** Study track (see study-track.model.ts). Unset = 'certification'; read it through trackOf(). */
+  track?: StudyTrack;
+  /** Concurso track: exam board (banca), e.g. Cebraspe, FGV. */
+  examBoard?: string;
+  /** Concurso track: public agency holding the exam (órgão). */
+  agency?: string;
+  /** Concurso track: position the exam selects for (cargo). */
+  position?: string;
+  /** Concurso track: exam date, ISO yyyy-mm-dd. */
+  examDate?: string;
   /** Manual sort position in the packs drawer (lower first). Unset = falls back to
    * createdAt, so packs never reordered by the user keep their creation order. */
   order?: number;

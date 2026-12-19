@@ -30,7 +30,7 @@ import { examPath } from '../../core/utils/routes.util';
         <div class="ws-head-row">
           <a routerLink="/" class="ui-btn ui-btn-sm back">
             <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M15 6l-6 6 6 6"/></svg>
-            {{ i18n.t('workspace.allCertifications') }}
+            {{ i18n.tt('workspace.allCertifications', studyTrack()) }}
           </a>
           <div class="ws-identity">
             <span class="ws-icon" [style.background]="p.color" aria-hidden="true">
@@ -40,7 +40,7 @@ import { examPath } from '../../core/utils/routes.util';
               <span class="ui-code" [style.--chip-color]="p.color">{{ p.code }}</span>
             }
             <label class="switcher">
-              <span class="ui-sr-only">{{ i18n.t('workspace.switchCertification') }}</span>
+              <span class="ui-sr-only">{{ i18n.tt('workspace.switchCertification', studyTrack()) }}</span>
               <!-- [selected] per option, not [value] on the select: a select's value set
                    before its options render (or after the list changes) silently shows
                    the first certification instead of the active one. -->
@@ -64,7 +64,7 @@ import { examPath } from '../../core/utils/routes.util';
             <span class="ui-faint">{{ i18n.t('workspace.questionsAcrossBanks', { q: questionCount(), b: bankCount() }) }}</span>
           </div>
         </div>
-        <nav class="ws-tabs" [attr.aria-label]="i18n.t('workspace.sections')">
+        <nav class="ws-tabs" [attr.aria-label]="i18n.tt('workspace.sections', studyTrack())">
           @for (tab of tabs(); track tab.id) {
             <a [routerLink]="tab.path" routerLinkActive="active" class="ws-tab" [class.current]="tab.id === 'banks' && onImport()">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -224,6 +224,8 @@ export class ExamWorkspaceComponent {
   private readonly settings = inject(SettingsService);
   private readonly router = inject(Router);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   private readonly quiz = inject(QuizService);
 

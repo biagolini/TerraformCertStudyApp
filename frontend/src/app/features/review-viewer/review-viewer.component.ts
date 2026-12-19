@@ -1,9 +1,11 @@
+import { DisregardControlComponent } from '../../shared/components/disregard-control.component';
+import { SourceLinksComponent } from '../../shared/components/source-links.component';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatDialog } from '@angular/material/dialog';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { DEFAULT_DOMAIN } from '../../core/models/settings.model';
-import { Question, QuestionAlternative } from '../../core/models/question.model';
+import { Question, QuestionAlternative, DisregardReason } from '../../core/models/question.model';
 import { BedrockService, TranslatedReviewContent } from '../../core/services/bedrock.service';
 import { resolveTranslationTargetLabel } from '../../core/utils/translate-prompt.util';
 import { ModelsService } from '../../core/services/models.service';
@@ -42,6 +44,8 @@ function toCommaList(value: string): string[] {
     DomainBadgeComponent,
     MarkdownRendererComponent,
     ImageUploadHelperComponent,
+    SourceLinksComponent,
+    DisregardControlComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -133,8 +137,8 @@ function toCommaList(value: string): string[] {
               </label>
 
               <label class="ui-field">
-                <span>{{ i18n.t('questionInput.domain') }}</span>
-                <select class="ui-input" [(ngModel)]="editDomainDraft" [attr.aria-label]="i18n.t('reviewViewer.editDomain')">
+                <span>{{ i18n.tt('questionInput.domain', studyTrack()) }}</span>
+                <select class="ui-input" [(ngModel)]="editDomainDraft" [attr.aria-label]="i18n.tt('reviewViewer.editDomain', studyTrack())">
                   @for (d of domainOptions(); track d) {
                     <option [value]="d">{{ d }}</option>
                   }
@@ -206,6 +210,8 @@ function toCommaList(value: string): string[] {
               <p class="edit-error" role="alert">{{ translateError() }}</p>
             }
 
+            <app-disregard-control [reason]="question.disregarded" (changed)="onDisregard(question, $event)" />
+            <app-source-links [source]="question.source" [answerSource]="question.answerSource" [status]="question.status" [showAnswerKey]="revealed()" />
             <div class="stem"><app-markdown-renderer [source]="displayStem(question)" /></div>
 
             <button type="button" class="ui-btn ui-btn-sm ui-btn-soft self-start" (click)="onToggleReveal()">
@@ -412,6 +418,8 @@ export class ReviewViewerComponent {
   private readonly enrichment = inject(QuestionEnrichmentService);
   private readonly dialog = inject(MatDialog);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly question = input<Question | null>(null);
   readonly showBackButton = input<boolean>(false);
@@ -477,6 +485,12 @@ export class ReviewViewerComponent {
       this.showTranslated.set(false);
       this.translateError.set(null);
     });
+  }
+
+  /** Marks the question as not counting (null = counts again): it stays out of
+   * mock-exam scores and draws, and of exports unless asked for. */
+  onDisregard(question: Question, reason: DisregardReason | null): void {
+    this.questionsService.setDisregarded(question.id, reason);
   }
 
   onToggleReveal(): void {

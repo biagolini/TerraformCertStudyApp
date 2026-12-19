@@ -115,13 +115,13 @@ import { I18nService } from '../../core/i18n/i18n.service';
         }
       } @else {
         <label class="ui-field">
-          <span class="">{{ i18n.t('questionInput.domain') }}</span>
+          <span class="">{{ i18n.tt('questionInput.domain', studyTrack()) }}</span>
           <select
             class="ui-input grow"
             [ngModel]="selectedDomain()"
             (ngModelChange)="onSelectDomain($event)"
             [disabled]="savingManual()"
-            [attr.aria-label]="i18n.t('questionInput.domainForReview')"
+            [attr.aria-label]="i18n.tt('questionInput.domainForReview', studyTrack())"
           >
             @for (d of domainOptions(); track d) {
               <option [value]="d">{{ d }}</option>
@@ -159,7 +159,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
               class="ui-btn ui-btn-sm"
               (click)="onAutofillFromPaste()"
               [disabled]="savingManual() || !manualReview.trim()"
-            >{{ i18n.t('questionInput.autofillTitleDomain') }}</button>
+            >{{ i18n.tt('questionInput.autofillTitleDomain', studyTrack()) }}</button>
           </div>
           <textarea
             [(ngModel)]="manualReview"
@@ -191,7 +191,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
       }
 
       <app-ai-disclaimer
-        [message]="i18n.t('questionInput.disclaimer')"
+        [message]="i18n.tt('questionInput.disclaimer', studyTrack())"
       />
     </section>
   `,
@@ -313,6 +313,8 @@ export class QuestionInputComponent {
   readonly bankId = input<string>('');
   private readonly enrichment = inject(QuestionEnrichmentService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   protected readonly outputLanguage = this.settings.outputLanguage;
   protected readonly outputLanguageName = computed(() => outputLanguageLabel(this.outputLanguage()));

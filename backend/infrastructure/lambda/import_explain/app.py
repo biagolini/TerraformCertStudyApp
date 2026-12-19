@@ -184,6 +184,7 @@ def handler(event, context):
         general_comment = _append_images(explanation.get("generalComment") or "", _images_for(images, "generalComment"))
         if general_comment:
             question["generalComment"] = general_comment
+        question.update(_provenance(draft))
 
         questions_table.put_item(
             Item={"pk": pk, "sk": f"QUESTION#{question_id}", "data": json.dumps(question)}
@@ -238,6 +239,20 @@ def _record_call(pk, sk, call):
 
 
 USAGE_TTL_SECONDS = 365 * 24 * 60 * 60
+
+
+def _provenance(draft):
+    """Exam-paper fields a promoted question keeps (source PDF and page,
+    answer-key file and kind, status, whether the answer is official).
+    Same as lambda/data/app.py's _provenance; empty for any other import."""
+    if draft.get("questionNumber") is None:
+        return {}
+    source = dict(draft.get("source") or {})
+    source["questionNumber"] = draft.get("questionNumber")
+    out = {"source": source, "status": draft.get("questionStatus") or "valid"}
+    if draft.get("answerSource"):
+        out["answerSource"] = draft["answerSource"]
+    return out
 
 
 def _write_usage_event(pk, action, model_id, usage, **extra):

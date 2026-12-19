@@ -4,7 +4,7 @@
 
 resource "aws_api_gateway_rest_api" "main" {
   name        = "${var.project_prefix}-api"
-  description = "Cert Study Assistant REST API — Bedrock streaming converse and user data CRUD"
+  description = "Studium REST API — Bedrock streaming converse and user data CRUD"
 
   endpoint_configuration {
     types = ["REGIONAL"]
@@ -543,7 +543,7 @@ resource "aws_api_gateway_stage" "main" {
   deployment_id = aws_api_gateway_deployment.main.id
   rest_api_id   = aws_api_gateway_rest_api.main.id
   stage_name    = var.environment
-  description   = "Production stage for Cert Study Assistant API"
+  description   = "Production stage for Studium API"
 
   xray_tracing_enabled = true
 }

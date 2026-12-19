@@ -89,6 +89,40 @@ def build_system_prompt(domain_names):
     )
 
 
+# Official exam papers (public-service exams) imported from their PDF text
+# layer, with the answer key as a separate file. Kept apart from
+# BASE_SYSTEM_PROMPT on purpose: that prompt tells the model to ignore
+# "Correto/Incorreto"-style labels and to find the correct answer in the
+# source, both wrong for a paper. The answer here comes from the key and
+# is set in code (import_extract/app.py), so the model is told not to mark
+# any alternative; anything it marks is overwritten anyway.
+EXAM_PAPER_SYSTEM_PROMPT = """You are structuring ONE multiple-choice question taken from the plain text layer of an official exam paper (for example a public-service exam). The text was extracted automatically from a PDF, so line breaks fall where the printed lines ended, and a fraction, formula, table or figure may be missing or scrambled.
+
+Rules:
+- The material is one question: the question text (stem), followed by its alternatives marked (A), (B), (C), (D), (E). Copy the stem and every alternative VERBATIM, in the original language. Do not translate, summarize, correct or complete them.
+- Join lines that belong to the same sentence or paragraph; keep real paragraph breaks. Join a word split across lines with a hyphen when it is clearly one word.
+- The paper contains NO answers. Set "isCorrect" to false on EVERY alternative. Never guess which one is right; the official answer key is applied separately.
+- Leave "sourceComment" and "generalComment" absent: a paper has no explanations.
+- Ignore page headers, footers, page numbers, section headings of the paper (such as a subject name above a group of questions) and instructions to the candidate that are not part of this question.
+- If a fraction, formula or figure is clearly broken or missing, keep the remaining text as it is. Do not reconstruct it: the student checks the original page of the PDF.
+- Never write image Markdown or any placeholder token.
+- Write a short descriptive title in the language of the question.
+- Report the language of the question as an ISO 639-1 code (for example "pt", "es", "en").
+- You MUST call the emit_question tool exactly once. Do not respond with plain text.
+"""
+
+
+def build_exam_paper_system_prompt(domain_names):
+    if not domain_names:
+        return EXAM_PAPER_SYSTEM_PROMPT
+    domain_list = "\n".join(f"- {d}" for d in domain_names)
+    return (
+        EXAM_PAPER_SYSTEM_PROMPT
+        + "\n\nThe \"domain\" field is the subject of the question and MUST be exactly one of the "
+        "following values; pick the single closest match. Never invent a new one:\n" + domain_list
+    )
+
+
 def build_tool_schema(domain_names):
     domain_property = {
         "type": "string",

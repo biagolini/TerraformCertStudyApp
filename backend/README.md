@@ -1,6 +1,6 @@
-# Cert Study Assistant — Backend (Terraform)
+# Studium — Backend (Terraform)
 
-This directory holds the Terraform that provisions the entire Cert Study Assistant stack on AWS: S3, CloudFront, ACM, Route 53, Cognito, API Gateway, Lambda, DynamoDB, Step Functions, Bedrock (plus Bedrock AgentCore), ECR, CloudWatch, and X-Ray. A single `terraform apply` is the whole deploy. It also builds and pushes the review agent container image, provisions the AgentCore Gateway and Runtime through a boto3 bridge, and builds and uploads the Angular frontend.
+This directory holds the Terraform that provisions the entire Studium stack on AWS: S3, CloudFront, ACM, Route 53, Cognito, API Gateway, Lambda, DynamoDB, Step Functions, Bedrock (plus Bedrock AgentCore), ECR, CloudWatch, and X-Ray. A single `terraform apply` is the whole deploy. It also builds and pushes the review agent container image, provisions the AgentCore Gateway and Runtime through a boto3 bridge, and builds and uploads the Angular frontend.
 
 > **Didactic notice:** This project was developed as a practical example to accompany a blog post. The architecture decisions made here were chosen to meet an educational objective — they illustrate concepts clearly, not necessarily in the most production-ready way. Feel free to draw inspiration from these ideas, but remember to evaluate the limitations and constraints of your own business before adopting any of them. This project is released under the [MIT License](./LICENSE): you are free to copy, modify, and use it as you wish, but it comes with no warranties and the author takes no responsibility for its use in any environment.
 
@@ -54,7 +54,7 @@ use_lockfile = true
 ```hcl
 aws_region         = "us-east-1"
 aws_profile        = "your-aws-profile"
-domain_name        = "cert.yourdomain.com"
+domain_name        = "studium.yourdomain.com"
 hosted_zone_name   = "yourdomain.com"
 cognito_user_email = "user@example.com"
 cognito_user_name  = "Your Name"
@@ -66,7 +66,7 @@ Variable reference (declared in `infrastructure/variables.tf`; the production en
 |----------|----------|---------|---------|
 | `aws_region` | yes | — | Region for all resources. CloudFront/ACM specifics assume `us-east-1`. |
 | `aws_profile` | yes | — | AWS CLI profile used by Terraform and by the deploy scripts. Must match `profile` in `backend.hcl`. |
-| `domain_name` | yes | — | Custom domain CloudFront serves (for example `cert.yourdomain.com`). |
+| `domain_name` | yes | — | Custom domain CloudFront serves (for example `studium.yourdomain.com`). |
 | `hosted_zone_name` | yes | — | Existing Route 53 hosted zone (for example `yourdomain.com`). |
 | `cognito_user_email` | yes | — | Email of the seeded initial Cognito user. |
 | `cognito_user_name` | yes | — | Display name of the seeded user. |

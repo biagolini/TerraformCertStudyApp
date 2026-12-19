@@ -13,6 +13,31 @@ export interface QuestionMetadata {
   relatedServices: string[];
 }
 
+/** Exam-paper imports only: where the question and its official answer came
+ * from (docs/question-import-pipeline.md). File keys are asset keys of the
+ * stored PDFs (`source/{jobId}/paper.pdf`), opened through SourcePdfService. */
+export interface QuestionSource {
+  paperFile?: string | null;
+  /** 1-based page of the paper the question starts on. */
+  paperPage?: number | null;
+  answerKeyFile?: string | null;
+  answerKeyPage?: number | null;
+  answerKeyKind?: 'preliminary' | 'final' | 'rectified' | null;
+  /** 'ai' when the answer list was read by a model because code found none in the key. */
+  answerReadBy?: 'code' | 'ai' | null;
+  /** Number of the question on the paper. */
+  questionNumber?: number | null;
+}
+
+/** Unset = 'valid'. Annulled questions stay in the bank but are left out
+ * of mock exams. */
+export type QuestionStatus = 'valid' | 'annulled' | 'outdated' | 'answer-changed';
+
+/** Where the marked answer comes from. Unset = no claim (every question
+ * created before exam-paper imports). Only 'official-key' and 'student'
+ * are shown as official; 'inferred' (a model's guess) never is. */
+export type AnswerSource = 'official-key' | 'student' | 'inferred';
+
 export interface Question {
   id: string;
   packId: string;
@@ -42,6 +67,30 @@ export interface Question {
    * with AI" button's default target language (see
    * translate-prompt.util.ts's resolveTranslationTarget). */
   language?: string;
+  status?: QuestionStatus;
+  /** Set by the student (during a mock exam or in the question viewer): the
+   * question should not count, e.g. it covers an outdated service or a
+   * topic the real exam does not have. Left out of scores, of new mock
+   * exams, and of exports unless asked for. Unset = counts. */
+  disregarded?: DisregardReason;
+  answerSource?: AnswerSource;
+  source?: QuestionSource;
+}
+
+export const DISREGARD_REASONS = ['outdated', 'out-of-scope', 'other'] as const;
+export type DisregardReason = (typeof DISREGARD_REASONS)[number];
+
+export function isDisregarded(question: Pick<Question, 'disregarded'>): boolean {
+  return !!question.disregarded;
+}
+
+export function isAnnulled(question: Pick<Question, 'status'>): boolean {
+  return question.status === 'annulled';
+}
+
+/** True when the marked answer is official (from the key or confirmed by the student). */
+export function hasOfficialAnswer(question: Pick<Question, 'answerSource'>): boolean {
+  return question.answerSource === 'official-key' || question.answerSource === 'student';
 }
 
 /**

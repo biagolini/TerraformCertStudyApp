@@ -53,7 +53,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
               [value]="question().domain"
               (change)="onPickDomain($event)"
               (blur)="closePicker()"
-              [attr.aria-label]="i18n.t('questionItem.changeDomain')"
+              [attr.aria-label]="i18n.tt('questionItem.changeDomain', studyTrack())"
             >
               @for (option of domainOptions(); track option) {
                 <option [value]="option" [selected]="option === question().domain">{{ option }}</option>
@@ -64,7 +64,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
               type="button"
               class="badge-btn"
               (click)="openPicker()"
-              [attr.aria-label]="i18n.t('questionItem.changeDomain')"
+              [attr.aria-label]="i18n.tt('questionItem.changeDomain', studyTrack())"
             >
               <app-domain-badge [domain]="question().domain" />
             </button>
@@ -205,6 +205,8 @@ import { I18nService } from '../../core/i18n/i18n.service';
 export class QuestionItemComponent {
   private readonly packs = inject(PacksService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly question = input.required<Question>();
   readonly selected = input.required<boolean>();

@@ -6,7 +6,12 @@ export type DraftWarning =
   | { kind: 'correctCount'; expected: number; found: number }
   | { kind: 'lettersRelabeled' }
   | { kind: 'duplicateAlternatives' }
-  | { kind: 'emptyAlternative' };
+  | { kind: 'emptyAlternative' }
+  /** Exam-paper import: the text layer probably lost something, or the key gave no answer. */
+  | { kind: 'paper'; code: string };
+
+/** Paper flags the review screen explains; any other code still counts as a warning. */
+export const PAPER_FLAGS = ['broken-layout', 'broken-number', 'mentions-figure', 'empty-alternative', 'stray-letter', 'unusual-alternative-count', 'answer-missing', 'answer-letter-not-found', 'answer-read-by-ai'] as const;
 
 const NUMBER_WORDS: Record<string, number> = {
   two: 2, three: 3, four: 4, five: 5,
@@ -33,6 +38,13 @@ export function expectedCorrectCount(stem: string | null | undefined): number | 
 
 const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
 
+/** Mirrors lambda/data/app.py's _promotable: a question needs a correct
+ * alternative, except an annulled one. An exam-paper draft the key gave no
+ * answer for waits until the reviewer marks one. */
+export function isPromotableDraft(draft: ImportDraftQuestion): boolean {
+  return draft.questionStatus === 'annulled' || (draft.alternatives ?? []).some((a) => a.isCorrect);
+}
+
 export function draftWarnings(draft: ImportDraftQuestion): DraftWarning[] {
   if (draft.extractStatus !== 'SUCCEEDED' || draft.promoted) return [];
   const warnings: DraftWarning[] = [];
@@ -44,5 +56,9 @@ export function draftWarnings(draft: ImportDraftQuestion): DraftWarning[] {
   const texts = alternatives.map((a) => normalize(a.text ?? '')).filter(Boolean);
   if (new Set(texts).size < texts.length) warnings.push({ kind: 'duplicateAlternatives' });
   if (alternatives.some((a) => !normalize(a.text ?? ''))) warnings.push({ kind: 'emptyAlternative' });
+  for (const code of draft.flags ?? []) {
+    // The generic empty-alternative check above already covers this one.
+    if (code !== 'empty-alternative') warnings.push({ kind: 'paper', code });
+  }
   return warnings;
 }

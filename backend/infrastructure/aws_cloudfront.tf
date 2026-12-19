@@ -8,14 +8,14 @@ data "aws_cloudfront_cache_policy" "caching_disabled" {
 
 resource "aws_cloudfront_origin_access_control" "frontend" {
   name                              = "${var.project_prefix}-frontend-oac"
-  description                       = "OAC for Cert Study Assistant S3 frontend bucket"
+  description                       = "OAC for Studium S3 frontend bucket"
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
 }
 
 resource "aws_cloudfront_distribution" "frontend" {
-  comment             = "Cert Study Assistant — Angular SPA distribution"
+  comment             = "Studium — Angular SPA distribution"
   enabled             = true
   default_root_object = "index.html"
   aliases             = [var.domain_name]

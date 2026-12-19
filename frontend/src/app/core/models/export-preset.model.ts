@@ -26,6 +26,8 @@ export interface ExportPreset {
   filePrefix?: string;
   /** Leave out questions with nothing selected (mock exams source). Optional: older presets lack it. */
   excludeUnanswered?: boolean;
+  /** Include questions marked as not counting. Optional: missing = false (left out). */
+  includeDisregarded?: boolean;
   /** Per mock exam question range (1-based, either bound optional), keyed by attempt id. */
   attemptRanges?: Record<string, { from: number | null; to: number | null }>;
 }

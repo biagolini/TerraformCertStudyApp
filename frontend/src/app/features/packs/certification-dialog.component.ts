@@ -5,7 +5,6 @@ import {
   CERTIFICATION_LEVELS,
   CertificationLevel,
   DEFAULT_PACK_COLOR,
-  MAX_PACK_DOMAINS,
   PACK_COLORS,
   PROVIDER_CATEGORIES,
   Pack,
@@ -19,7 +18,10 @@ import { PackDraft, PacksService } from '../../core/services/packs.service';
 import { BanksService, DEFAULT_BANK_AUTHOR } from '../../core/services/banks.service';
 import { ProfileService } from '../../core/services/profile.service';
 import { QuestionsService } from '../../core/services/questions.service';
+import { NotesService } from '../../core/services/notes.service';
+import { SettingsService } from '../../core/services/settings.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { DEFAULT_STUDY_TRACK, STUDY_TRACKS, StudyTrack, trackConfig, trackOf } from '../../core/models/study-track.model';
 
 /**
  * Add / edit a certification as a modal. In "new" mode the top panel lists
@@ -37,14 +39,23 @@ import { I18nService } from '../../core/i18n/i18n.service';
       <form class="ui-modal ui-modal-wide dialog" role="dialog" aria-modal="true" aria-labelledby="cert-dialog-title" (click)="$event.stopPropagation()" (ngSubmit)="save()">
         <header class="ui-modal-head">
           <div>
-            <h2 id="cert-dialog-title">{{ pack() ? i18n.t('certDialog.editTitle') : i18n.t('certDialog.newTitle') }}</h2>
-            <p>{{ pack() ? i18n.t('certDialog.editSubtitle') : i18n.t('certDialog.newSubtitle') }}</p>
+            <h2 id="cert-dialog-title">{{ pack() ? i18n.tt('certDialog.editTitle', track()) : i18n.tt('certDialog.newTitle', track()) }}</h2>
+            <p>{{ pack() ? i18n.tt('certDialog.editSubtitle', track()) : i18n.tt('certDialog.newSubtitle', track()) }}</p>
           </div>
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" (click)="cancelled.emit()" [attr.aria-label]="i18n.t('common.close')"><app-icon name="x" /></button>
         </header>
 
         <div class="ui-modal-body">
-          @if (!pack()) {
+          <div class="ui-field">
+            <span>{{ i18n.t('studyGoal.label') }}</span>
+            <div class="ui-segmented" role="radiogroup" [attr.aria-label]="i18n.t('studyGoal.label')">
+              @for (t of tracks; track t) {
+                <button type="button" role="radio" [attr.aria-checked]="track() === t" [class.on]="track() === t" (click)="setTrack(t)">{{ i18n.t('studyGoal.short_' + t) }}</button>
+              }
+            </div>
+          </div>
+
+          @if (!pack() && config().showCatalog) {
             <section class="presets">
               <div class="presets-head">
                 <strong><app-icon name="sparkles" /> {{ i18n.t('home.suggestedTitle') }}</strong>
@@ -86,10 +97,34 @@ import { I18nService } from '../../core/i18n/i18n.service';
           }
 
           <label class="ui-field">
-            <span>{{ i18n.t('certDialog.name') }} *</span>
-            <input class="ui-input" name="name" [(ngModel)]="name" required [placeholder]="i18n.t('packEditor.namePlaceholder')" />
+            <span>{{ i18n.tt('certDialog.name', track()) }} *</span>
+            <input class="ui-input" name="name" [(ngModel)]="name" required [placeholder]="i18n.tt('packEditor.namePlaceholder', track())" />
           </label>
 
+          @if (config().showConcursoFields) {
+            <div class="ui-form-row">
+              <label class="ui-field">
+                <span>{{ i18n.t('certDialog.examBoard') }}</span>
+                <input class="ui-input" name="examBoard" [(ngModel)]="examBoard" [placeholder]="i18n.t('certDialog.examBoardPlaceholder')" />
+              </label>
+              <label class="ui-field">
+                <span>{{ i18n.t('certDialog.agency') }}</span>
+                <input class="ui-input" name="agency" [(ngModel)]="agency" />
+              </label>
+            </div>
+            <div class="ui-form-row">
+              <label class="ui-field">
+                <span>{{ i18n.t('certDialog.position') }}</span>
+                <input class="ui-input" name="position" [(ngModel)]="position" />
+              </label>
+              <label class="ui-field">
+                <span>{{ i18n.t('certDialog.examDate') }}</span>
+                <input class="ui-input" type="date" name="examDate" [(ngModel)]="examDate" />
+              </label>
+            </div>
+          }
+
+          @if (config().showCertificationFields) {
           <div class="ui-form-row">
             <label class="ui-field">
               <span>{{ i18n.t('packEditor.examCode') }}</span>
@@ -114,6 +149,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
               </select>
             </label>
           </div>
+          }
 
           <div class="ui-field">
             <span>{{ i18n.t('certDialog.colorTag') }}</span>
@@ -128,45 +164,46 @@ import { I18nService } from '../../core/i18n/i18n.service';
             </div>
           </div>
 
+          <!-- The sample numbers are a certification's (an AWS associate exam); a public exam varies too much for one example to help. -->
           <div class="timing ui-card">
             <div class="ui-form-row">
               <label class="ui-field">
                 <span>{{ i18n.t('certDialog.duration') }}</span>
-                <input class="ui-input" type="number" min="1" name="duration" [(ngModel)]="duration" placeholder="130" />
+                <input class="ui-input" type="number" min="1" name="duration" [(ngModel)]="duration" [placeholder]="config().showCertificationFields ? '130' : ''" />
                 <small class="ui-faint">{{ i18n.t('certDialog.durationHint') }}</small>
               </label>
               <label class="ui-field">
                 <span>{{ i18n.t('certDialog.accommodation') }}</span>
-                <input class="ui-input" type="number" min="0" name="accommodation" [(ngModel)]="accommodation" placeholder="30" />
+                <input class="ui-input" type="number" min="0" name="accommodation" [(ngModel)]="accommodation" [placeholder]="config().showCertificationFields ? '30' : ''" />
                 <small class="ui-faint">{{ i18n.t('certDialog.accommodationHint') }}</small>
               </label>
             </div>
             <div class="ui-form-row">
               <label class="ui-field">
                 <span>{{ i18n.t('packEditor.examQuestions') }}</span>
-                <input class="ui-input" type="number" min="1" name="questions" [(ngModel)]="questionCount" placeholder="65" />
+                <input class="ui-input" type="number" min="1" name="questions" [(ngModel)]="questionCount" [placeholder]="config().showCertificationFields ? '65' : ''" />
               </label>
               <label class="ui-field">
                 <span>{{ i18n.t('packEditor.passingScore') }}</span>
-                <input class="ui-input" type="number" min="1" max="100" name="passing" [(ngModel)]="passing" placeholder="70" />
+                <input class="ui-input" type="number" min="1" max="100" name="passing" [(ngModel)]="passing" [placeholder]="config().showCertificationFields ? '70' : ''" />
               </label>
             </div>
           </div>
 
           <label class="ui-field">
             <span>{{ i18n.t('certDialog.description') }}</span>
-            <textarea class="ui-input" name="description" rows="3" [(ngModel)]="description" [placeholder]="i18n.t('packEditor.certDescriptionPlaceholder')"></textarea>
+            <textarea class="ui-input" name="description" rows="3" [(ngModel)]="description" [placeholder]="i18n.tt('packEditor.certDescriptionPlaceholder', track())"></textarea>
             <small class="ui-faint">{{ i18n.t('packEditor.certDescriptionHint') }}</small>
           </label>
 
           <details class="ui-card domains" [open]="!pack() && domains().length > 0">
-            <summary><strong><app-icon name="layers" /> {{ i18n.t('certDialog.domains', { n: domains().length }) }}</strong></summary>
+            <summary><strong><app-icon name="layers" /> {{ i18n.tt('certDialog.domains', track(), { n: domains().length }) }}</strong></summary>
             <ol class="domain-list">
               @for (d of domains(); track $index; let i = $index) {
                 <li class="domain">
                   <div class="domain-fields">
-                    <input class="ui-input" [ngModel]="d.name" (ngModelChange)="editDomain(i, { name: $event })" [ngModelOptions]="{ standalone: true }" [attr.aria-label]="i18n.t('packEditor.editDomainName')" />
-                    <textarea class="ui-input" rows="2" [ngModel]="d.description" (ngModelChange)="editDomain(i, { description: $event })" [ngModelOptions]="{ standalone: true }" [placeholder]="i18n.t('packEditor.domainDescPlaceholder')" [attr.aria-label]="i18n.t('packEditor.editDomainDescription')"></textarea>
+                    <input class="ui-input" [ngModel]="d.name" (ngModelChange)="editDomain(i, { name: $event })" [ngModelOptions]="{ standalone: true }" [attr.aria-label]="i18n.tt('packEditor.editDomainName', track())" />
+                    <textarea class="ui-input" rows="2" [ngModel]="d.description" (ngModelChange)="editDomain(i, { description: $event })" [ngModelOptions]="{ standalone: true }" [placeholder]="i18n.tt('packEditor.domainDescPlaceholder', track())" [attr.aria-label]="i18n.tt('packEditor.editDomainDescription', track())"></textarea>
                   </div>
                   <div class="domain-actions">
                     <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" [disabled]="i === 0" (click)="moveDomain(i, -1)" [attr.aria-label]="i18n.t('settings.moveUp', { name: d.name })"><app-icon name="arrow-up" /></button>
@@ -176,8 +213,8 @@ import { I18nService } from '../../core/i18n/i18n.service';
                 </li>
               }
             </ol>
-            @if (domains().length < maxDomains) {
-              <button type="button" class="ui-btn ui-btn-sm" (click)="addDomain()"><app-icon name="plus" /> {{ i18n.t('certDialog.addDomain') }}</button>
+            @if (domains().length < config().maxDomains) {
+              <button type="button" class="ui-btn ui-btn-sm" (click)="addDomain()"><app-icon name="plus" /> {{ i18n.tt('certDialog.addDomain', track()) }}</button>
             }
           </details>
 
@@ -219,6 +256,12 @@ import { I18nService } from '../../core/i18n/i18n.service';
           @if (confirmDelete()) {
             <div class="danger" role="alert">
               <p>{{ i18n.t('packEditor.deletePackConfirmBody', { name: pack()?.name, count: questionsInPack() }) }}</p>
+              @if (notePlan(); as plan) {
+                <p>{{ i18n.t('certDialog.deleteNotesSummary', { deleted: plan.deleteIds.length, kept: plan.unlinkIds.length }) }}</p>
+                @if (plan.orphanedIds.length > 0) {
+                  <p>{{ i18n.t('certDialog.deleteNotesOrphaned', { count: plan.orphanedIds.length }) }}</p>
+                }
+              }
               <div class="ui-actions">
                 <button type="button" class="ui-btn ui-btn-sm" (click)="confirmDelete.set(false)">{{ i18n.t('common.cancel') }}</button>
                 <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" (click)="remove()">{{ i18n.t('common.delete') }}</button>
@@ -229,7 +272,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 
         <footer class="ui-modal-foot">
           @if (pack()) {
-            <button type="button" class="ui-btn ui-btn-danger" (click)="confirmDelete.set(true)">{{ i18n.t('certDialog.delete') }}</button>
+            <button type="button" class="ui-btn ui-btn-danger" (click)="confirmDelete.set(true)">{{ i18n.tt('certDialog.delete', track()) }}</button>
             <span class="spacer"></span>
           }
           <button type="button" class="ui-btn ui-btn-ghost" (click)="cancelled.emit()">{{ i18n.t('common.cancel') }}</button>
@@ -455,11 +498,15 @@ export class CertificationDialogComponent implements OnInit {
   private readonly profile = inject(ProfileService);
   private readonly questions = inject(QuestionsService);
   protected readonly i18n = inject(I18nService);
+  private readonly notes = inject(NotesService);
+  private readonly settingsService = inject(SettingsService);
 
   /** Certification being edited; null = create. */
   readonly pack = input<Pack | null>(null);
   /** Catalog entry to preselect when creating. */
   readonly preset = input<CatalogEntry | null>(null);
+  /** Track a new container starts with (Home passes the profile's goal). */
+  readonly defaultTrack = input<StudyTrack>(DEFAULT_STUDY_TRACK);
   readonly cancelled = output<void>();
   readonly saved = output<{ pack: Pack; created: boolean }>();
   readonly deleted = output<string>();
@@ -467,7 +514,10 @@ export class CertificationDialogComponent implements OnInit {
   protected readonly colors = PACK_COLORS;
   protected readonly providers = PROVIDER_CATEGORIES;
   protected readonly levels = CERTIFICATION_LEVELS;
-  protected readonly maxDomains = MAX_PACK_DOMAINS;
+  protected readonly tracks = STUDY_TRACKS;
+
+  readonly track = signal<StudyTrack>(DEFAULT_STUDY_TRACK);
+  readonly config = computed(() => trackConfig(this.track()));
 
   readonly eco = signal<ProviderCategory | 'all'>('all');
   readonly selectedId = signal<string | null>(null);
@@ -493,6 +543,10 @@ export class CertificationDialogComponent implements OnInit {
   protected introTranscripts = '';
   protected introChat = '';
   protected createBank = true;
+  protected examBoard = '';
+  protected agency = '';
+  protected position = '';
+  protected examDate = '';
   private catalogId = '';
 
   readonly isCustomColor = computed(() => !PACK_COLORS.some((c) => c.value.toLowerCase() === this.color().toLowerCase()));
@@ -511,6 +565,15 @@ export class CertificationDialogComponent implements OnInit {
     const eco = this.eco();
     return this.available().filter((e) => eco === 'all' || e.provider === eco);
   });
+  /** What the delete does to the notes linked to this certification, under the
+   * user's settings (the data Lambda applies the same rules). Null when none is linked. */
+  readonly notePlan = computed(() => {
+    const id = this.pack()?.id;
+    if (!id) return null;
+    const plan = this.notes.planPackDeletion(id, this.settingsService.noteDeletion());
+    return plan.deleteIds.length + plan.unlinkIds.length > 0 ? plan : null;
+  });
+
   readonly questionsInPack = computed(() => {
     const id = this.pack()?.id;
     return id ? this.questions.allQuestions().filter((q) => q.packId === id).length : 0;
@@ -519,6 +582,7 @@ export class CertificationDialogComponent implements OnInit {
   ngOnInit(): void {
     void this.catalog.load();
     const p = this.pack();
+    this.track.set(p ? trackOf(p) : this.defaultTrack());
     if (p) {
       this.fill({
         name: p.name,
@@ -539,10 +603,14 @@ export class CertificationDialogComponent implements OnInit {
         officialUrl: p.officialUrl,
         passingScorePercent: p.passingScorePercent,
         catalogId: p.catalogId,
+        examBoard: p.examBoard,
+        agency: p.agency,
+        position: p.position,
+        examDate: p.examDate,
       });
     } else {
       const preset = this.preset();
-      if (preset) void this.pick(preset);
+      if (preset && this.config().showCatalog) void this.pick(preset);
     }
   }
 
@@ -554,6 +622,17 @@ export class CertificationDialogComponent implements OnInit {
       this.prefilledName.set(entry.name);
     } catch {
       this.message.set({ ok: false, text: this.i18n.t('packEditor.failedToLoadTemplate') });
+    }
+  }
+
+  /** Switching to a track without the catalog drops a picked preset, so a
+   * concurso never inherits a certification's code or catalog link. */
+  setTrack(track: StudyTrack): void {
+    this.track.set(track);
+    if (!this.config().showCatalog && this.selectedId()) {
+      this.selectedId.set(null);
+      this.prefilledName.set(null);
+      this.catalogId = '';
     }
   }
 
@@ -649,8 +728,20 @@ export class CertificationDialogComponent implements OnInit {
       provider: this.provider || undefined,
       level: this.level || undefined,
       officialUrl: this.officialUrl,
-      catalogId: this.catalogId,
+      catalogId: this.config().showCatalog ? this.catalogId : '',
+      // Only written when it differs from the default or was already stored,
+      // so saving an old certification leaves its item unchanged.
+      track: this.track() !== DEFAULT_STUDY_TRACK || this.pack()?.track ? this.track() : undefined,
+      examBoard: this.examBoard,
+      agency: this.agency,
+      position: this.position,
+      examDate: this.examDate,
     };
+    if (!this.config().showCertificationFields) {
+      draft.code = '';
+      draft.provider = undefined;
+      draft.level = undefined;
+    }
     const existing = this.pack();
     if (existing) {
       this.packs.update(existing.id, draft);
@@ -690,6 +781,10 @@ export class CertificationDialogComponent implements OnInit {
     this.level = d.level ?? '';
     this.officialUrl = d.officialUrl ?? '';
     this.catalogId = d.catalogId ?? '';
+    this.examBoard = d.examBoard ?? '';
+    this.agency = d.agency ?? '';
+    this.position = d.position ?? '';
+    this.examDate = d.examDate ?? '';
   }
 }
 

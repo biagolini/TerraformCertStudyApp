@@ -219,6 +219,8 @@ def _add_budget_spend(pk, cost_usd):
 
 app = Flask(__name__)
 
+import exam_paper  # noqa: E402 — copied in from lambda/shared at build time
+
 
 def _user_pk():
     """Extract userId from JWT token (already validated by API Gateway Cognito authorizer)."""
@@ -472,6 +474,95 @@ def _note_exists(pk, note_id):
     )
 
 
+# Note scope: which certifications a note shows in. Mirrors
+# frontend/src/app/core/utils/note-scope.util.ts; keep the two in step.
+NOTE_PROVIDERS = {"aws", "azure", "gcp", "kubernetes", "terraform", "linux", "mongodb", "anthropic", "other"}
+
+
+def _note_scope_parts(data):
+    """(all, providers, packIds) of a stored note, dropping anything malformed.
+
+    A note without a usable scope (none, empty, or the legacy `packId` only)
+    comes back empty, which the app treats as "shown everywhere" and flags.
+    """
+    raw = data.get("scope") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return False, [], []
+    providers = raw.get("providers") if isinstance(raw.get("providers"), list) else []
+    pack_ids = raw.get("packIds") if isinstance(raw.get("packIds"), list) else []
+    return (
+        raw.get("all") is True,
+        list(dict.fromkeys(p for p in providers if p in NOTE_PROVIDERS)),
+        list(dict.fromkeys(i for i in pack_ids if isinstance(i, str) and i)),
+    )
+
+
+def _validate_note_scope(raw):
+    """Error message for a malformed scope, else None. Shape only: an empty
+    scope is allowed on an existing note (a certification delete can leave
+    one), never on a new one (put_note checks that)."""
+    if not isinstance(raw, dict):
+        return "scope must be an object"
+    if not isinstance(raw.get("all"), bool):
+        return "scope.all must be a boolean"
+    providers, pack_ids = raw.get("providers"), raw.get("packIds")
+    if not isinstance(providers, list) or any(p not in NOTE_PROVIDERS for p in providers):
+        return "scope.providers must be a list of known providers"
+    if not isinstance(pack_ids, list) or any(not isinstance(i, str) or not SAFE_KEY_SEGMENT_RE.fullmatch(i) for i in pack_ids):
+        return "scope.packIds must be a list of certification ids"
+    return None
+
+
+def _note_deletion_settings(pk):
+    """The user's choice for notes when a certification is deleted. Read from
+    the stored settings, never from the request. Anything missing or
+    unexpected means the default: keep every note."""
+    item = table.get_item(Key={"pk": pk, "sk": "SETTINGS"}).get("Item")
+    settings = {}
+    if item:
+        try:
+            settings = json.loads(item["data"]) if isinstance(item.get("data"), str) else (item.get("data") or {})
+        except ValueError:
+            settings = {}
+    raw = settings.get("noteDeletion") if isinstance(settings, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "deleteWithPack": raw.get("deleteWithPack") is True,
+        "includeShared": raw.get("includeShared") is True,
+        "sharedMode": "always" if raw.get("sharedMode") == "always" else "unused",
+    }
+
+
+def _plan_note_deletion(notes, pack_id, existing_pack_ids, settings):
+    """Splits the notes linked to `pack_id` into (delete, unlink) lists of note ids.
+
+    Same rules as planPackDeletion in the frontend: notes shared with all
+    certifications or a provider are only unlinked; a note linked only to
+    this certification is deleted when deleteWithPack is on; a note also
+    linked to other certifications is deleted only with includeShared, always
+    or (sharedMode "unused") when none of its other certifications exists.
+    `existing_pack_ids` includes the certification being deleted.
+    """
+    delete, unlink = [], []
+    for note_id, data in notes:
+        all_, providers, pack_ids = _note_scope_parts(data)
+        if pack_id not in pack_ids:
+            continue
+        if all_ or providers:
+            unlink.append(note_id)
+            continue
+        others = [i for i in pack_ids if i != pack_id]
+        others_alive = any(i in existing_pack_ids for i in others)
+        remove = False
+        if settings["deleteWithPack"]:
+            if not others:
+                remove = True
+            elif settings["includeShared"]:
+                remove = settings["sharedMode"] == "always" or not others_alive
+        (delete if remove else unlink).append(note_id)
+    return delete, unlink
+
+
 @app.route("/data/notes/<item_id>", methods=["PUT"])
 def put_note(item_id):
     pk = _user_pk()
@@ -481,8 +572,17 @@ def put_note(item_id):
         return _error("Invalid note id", 400)
     data = request.get_json(force=True) or {}
     data["id"] = item_id
-    if not data.get("packId"):
-        return _error("packId is required", 400)
+    if "scope" in data:
+        problem = _validate_note_scope(data["scope"])
+        if problem:
+            return _error(problem, 400)
+        # One source of truth: the legacy single-certification link goes once a scope exists.
+        data.pop("packId", None)
+    all_, providers, pack_ids = _note_scope_parts(data)
+    if not (all_ or providers or pack_ids) and not _note_exists(pk, item_id):
+        # Every new note must say where it belongs. An existing note may be
+        # left without one by a certification delete; the app flags it.
+        return _error("A new note needs a scope with at least one association", 400)
     table.put_item(Item={"pk": pk, "sk": f"NOTE#{item_id}", "data": json.dumps(data)})
     return _json({"ok": True})
 
@@ -615,6 +715,103 @@ def put_question(item_id):
     return _json({"ok": True})
 
 
+# Fields a correction may never change: they place the question in the user's
+# data (certification, bank) or record when it was created.
+_CORRECTION_LOCKED = ("id", "packId", "bankId", "createdAt")
+# Keys a question may carry without every stored row having them.
+_CORRECTION_OPTIONAL = (
+    "starred", "generalComment", "language", "correctedByUser",
+    # Set by the exam-paper import (docs/question-import-pipeline.md).
+    "status", "answerSource", "source",
+    # Set by the student: the question does not count (see question.model.ts).
+    "disregarded",
+)
+
+
+def _validate_correction(old, new):
+    """Returns an error message when `new` is not a valid correction of `old`, else None.
+
+    The structure must stay the one already stored: every key of the stored row
+    is present with a compatible type, and no unknown key sneaks in. The
+    client checks the same things, but a pasted AI answer is untrusted input
+    and this is the last line before the write.
+    """
+    if not isinstance(new, dict):
+        return "The corrected question must be a JSON object."
+    allowed = set(old) | set(_CORRECTION_OPTIONAL)
+    unknown = sorted(set(new) - allowed)
+    if unknown:
+        return f"Unknown field(s): {', '.join(unknown)}."
+    for key, old_value in old.items():
+        if key in _CORRECTION_OPTIONAL:
+            continue
+        if key not in new:
+            return f"Missing field: {key}."
+        # bool is an int in Python; keep the two apart.
+        old_type = bool if isinstance(old_value, bool) else (int, float) if isinstance(old_value, (int, float)) else type(old_value)
+        if not isinstance(new[key], old_type) or (old_type is not bool and isinstance(new[key], bool)):
+            return f"Field {key} has an incompatible type."
+    for key in _CORRECTION_LOCKED:
+        if key in old and new.get(key) != old[key]:
+            return f"Field {key} cannot be changed by a correction."
+    alternatives = new.get("alternatives")
+    if not isinstance(alternatives, list) or len(alternatives) < 2:
+        return "A question needs at least two alternatives."
+    letters = []
+    for alt in alternatives:
+        if not isinstance(alt, dict):
+            return "Each alternative must be an object."
+        if not isinstance(alt.get("letter"), str) or not isinstance(alt.get("text"), str) \
+                or not isinstance(alt.get("isCorrect"), bool) or not isinstance(alt.get("comment", ""), str):
+            return "Each alternative needs letter, text (strings), isCorrect (boolean) and comment (string)."
+        letters.append(alt["letter"])
+    if len(set(letters)) != len(letters):
+        return "Alternative letters must be unique."
+    if not any(alt["isCorrect"] for alt in alternatives):
+        return "At least one alternative must be correct."
+    return None
+
+
+@app.route("/data/questions/<item_id>/correction", methods=["POST"])
+def correct_question(item_id):
+    """Applies a user-approved correction to one EXISTING question.
+
+    Never creates an item: the write is conditional on the stored row being
+    exactly the one that was read, so a missing question answers 404 instead
+    of being recreated, and a concurrent edit (e.g. a star toggled in another
+    tab) answers 409 instead of being overwritten. The id always comes from the
+    URL, never from the pasted JSON.
+    """
+    pk = _user_pk()
+    if not pk:
+        return _error("Unauthorized", 401)
+    key = {"pk": pk, "sk": f"QUESTION#{item_id}"}
+    item = questions_table.get_item(Key=key).get("Item")
+    if not item:
+        return _error("Question not found", 404)
+    stored = item["data"]
+    old = json.loads(stored) if isinstance(stored, str) else stored
+    body = request.get_json(force=True, silent=True) or {}
+    incoming = body.get("question")
+    problem = _validate_correction(old, incoming)
+    if problem:
+        return _error(problem, 400)
+    merged = {**old, **incoming, "id": item_id, "updatedAt": int(time.time() * 1000), "correctedByUser": True}
+    try:
+        questions_table.update_item(
+            Key=key,
+            UpdateExpression="SET #d = :new",
+            ConditionExpression="attribute_exists(pk) AND attribute_exists(sk) AND #d = :old",
+            ExpressionAttributeNames={"#d": "data"},
+            ExpressionAttributeValues={":new": json.dumps(merged), ":old": stored},
+        )
+    except ClientError as err:
+        if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return _error("The question changed while you were correcting it. Reload and try again.", 409)
+        raise
+    return _json({"question": merged})
+
+
 @app.route("/data/scripts/<item_id>", methods=["PUT"])
 def put_script(item_id):
     pk = _user_pk()
@@ -680,6 +877,7 @@ def delete_pack(item_id):
             _delete_job_drafts(pk, job_id)
             _delete_s3_prefix(f"uploads/{sub}/{job_id}/")
             _delete_s3_prefix(f"scratch/{job_id}/")
+            _delete_s3_prefix(f"sources/{sub}/{job_id}/")
             table.delete_item(Key={"pk": pk, "sk": item["sk"]})
         if "LastEvaluatedKey" not in resp:
             break
@@ -688,23 +886,57 @@ def delete_pack(item_id):
             ExclusiveStartKey=resp["LastEvaluatedKey"],
         )
 
-    # Banks, notes, transcripts and chats scoped to this pack. Notes also own
-    # an S3 prefix (document + images).
+    # Banks, transcripts and chats scoped to this pack go with it. Notes are
+    # decided by their scope and the user's settings (see _plan_note_deletion):
+    # deleted ones also lose their S3 prefix (document, versions, images), kept
+    # ones only lose the link to this certification.
+    note_rows, existing_pack_ids = [], set()
     resp = table.query(KeyConditionExpression=Key("pk").eq(pk))
     while True:
         for item in resp.get("Items", []):
             sk = item["sk"]
+            if sk.startswith("PACK#"):
+                existing_pack_ids.add(sk.removeprefix("PACK#"))
+                continue
             if not sk.startswith(("BANK#", "NOTE#", "SCRIPT#", "CHAT#")):
                 continue
             data = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
+            if sk.startswith("NOTE#"):
+                note_rows.append((sk.removeprefix("NOTE#"), data, item["data"]))
+                continue
             if data.get("packId") != item_id:
                 continue
-            if sk.startswith("NOTE#"):
-                _delete_s3_prefix(f"notes/{sub}/{sk.removeprefix('NOTE#')}/")
             table.delete_item(Key={"pk": pk, "sk": sk})
         if "LastEvaluatedKey" not in resp:
             break
         resp = table.query(KeyConditionExpression=Key("pk").eq(pk), ExclusiveStartKey=resp["LastEvaluatedKey"])
+
+    existing_pack_ids.add(item_id)
+    delete_ids, unlink_ids = _plan_note_deletion(
+        [(note_id, data) for note_id, data, _ in note_rows], item_id, existing_pack_ids, _note_deletion_settings(pk)
+    )
+    by_id = {note_id: (data, raw) for note_id, data, raw in note_rows}
+    for note_id in delete_ids:
+        _delete_s3_prefix(f"notes/{sub}/{note_id}/")
+        table.delete_item(Key={"pk": pk, "sk": f"NOTE#{note_id}"})
+    for note_id in unlink_ids:
+        data, raw = by_id[note_id]
+        scope = dict(data["scope"])
+        scope["packIds"] = [i for i in scope.get("packIds", []) if i != item_id]
+        try:
+            # Only if the note is still what was read, so an edit made meanwhile is never overwritten.
+            table.put_item(
+                Item={"pk": pk, "sk": f"NOTE#{note_id}", "data": json.dumps({**data, "scope": scope})},
+                ConditionExpression="#d = :old",
+                ExpressionAttributeNames={"#d": "data"},
+                ExpressionAttributeValues={":old": raw},
+            )
+        except ClientError as err:
+            if err.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            # The note changed while the certification was being deleted. It
+            # keeps a link to a certification that no longer exists, which the
+            # app ignores (and flags if nothing else is left).
 
     # Quiz attempt history for this pack — no longer actionable once the
     # pack (and its questions) are gone.
@@ -765,14 +997,26 @@ def delete_bank(item_id):
     if not pk:
         return _error("Unauthorized", 401)
     sub = pk.removeprefix("USER#")
+    source_jobs = set()
     for q_item in _query_all_items(questions_table, pk):
         data = json.loads(q_item["data"]) if isinstance(q_item.get("data"), str) else q_item.get("data", {})
         if data.get("bankId") != item_id:
             continue
         _delete_question_images(sub, data)
+        source_jobs.add(_source_job_id(data))
         questions_table.delete_item(Key={"pk": pk, "sk": q_item["sk"]})
+    # A job imports into exactly one bank, so its stored PDFs go with it.
+    for job_id in source_jobs - {None}:
+        _delete_s3_prefix(f"sources/{sub}/{job_id}/")
     table.delete_item(Key={"pk": pk, "sk": f"BANK#{item_id}"})
     return _json({"ok": True})
+
+
+def _source_job_id(question):
+    """Job id of an exam-paper question's stored PDFs (`source/{jobId}/...`)."""
+    paper = ((question.get("source") or {}).get("paperFile")) or ""
+    parts = paper.split("/")
+    return parts[1] if len(parts) == 3 and parts[0] == "source" and re.fullmatch(r"[A-Za-z0-9-]+", parts[1]) else None
 
 
 @app.route("/data/questions/<item_id>", methods=["DELETE"])
@@ -1061,12 +1305,39 @@ def create_import():
     if not isinstance(expected_questions, int) or expected_questions <= 0:
         expected_questions = None
 
+    # "exam-paper": a public-exam PDF read from its text layer, with answer
+    # keys uploaded separately (POST .../answer-keys). Any other value keeps
+    # the quiz-results export path.
+    paper_mode = "exam-paper" if body.get("paperMode") == "exam-paper" and filename.lower().endswith(".pdf") else None
+    paper_fields = {}
+    if paper_mode:
+        # How the material comes: paper and key in one PDF, in separate
+        # PDFs, or the paper alone (answers marked by hand at review).
+        layout = body.get("paperLayout") if body.get("paperLayout") in ("combined", "separate", "paper-only") else "separate"
+        raw_hint = body.get("versionHint") if isinstance(body.get("versionHint"), dict) else {}
+        hint = {
+            "booklet": str(raw_hint.get("booklet") or "").strip()[:20] or None,
+            "type": raw_hint.get("type") if isinstance(raw_hint.get("type"), int) and 0 < raw_hint["type"] < 1000 else None,
+            "position": str(raw_hint.get("position") or "").strip()[:120] or None,
+            "questionCount": raw_hint.get("questionCount") if isinstance(raw_hint.get("questionCount"), int) and 0 < raw_hint["questionCount"] <= 500 else None,
+        }
+        paper_fields = {
+            "paperMode": paper_mode,
+            "paperLayout": layout,
+            "answerKeyUploads": [],
+            "versionHint": {k: v for k, v in hint.items() if v is not None},
+            "combinedKeyKind": body.get("combinedKeyKind") if body.get("combinedKeyKind") in ANSWER_KEY_KINDS else "final",
+        }
+        if hint["questionCount"] and not expected_questions:
+            expected_questions = hint["questionCount"]
+
     job_id = str(uuid.uuid4())
     job = {
         "id": job_id,
         "packId": pack_id,
         "bankId": bank_id,
         "filename": filename,
+        **paper_fields,
         "status": "AWAITING_UPLOAD",
         "totalQuestions": None,
         "expectedQuestions": expected_questions,
@@ -1111,6 +1382,124 @@ def confirm_upload(item_id):
         "failedCount": item.get("failedCount", 0),
     })
     return _json({"ok": True})
+
+
+ANSWER_KEY_KINDS = ("preliminary", "final", "rectified")
+MAX_ANSWER_KEYS = 3
+
+
+def _load_job(pk, job_id):
+    item = table.get_item(Key={"pk": pk, "sk": f"IMPORTJOB#{job_id}"}).get("Item")
+    if not item:
+        return None, None
+    data = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
+    return item, data
+
+
+def _save_job(pk, job_id, item, data):
+    table.put_item(Item={
+        "pk": pk,
+        "sk": f"IMPORTJOB#{job_id}",
+        "data": json.dumps(data),
+        "processedCount": item.get("processedCount", 0),
+        "failedCount": item.get("failedCount", 0),
+    })
+
+
+@app.route("/data/imports/<item_id>/answer-keys", methods=["POST"])
+def add_answer_key(item_id):
+    """Adds one answer-key PDF to an exam-paper job before it is processed.
+    The key belongs to this job only, so it can never be matched against a
+    different paper. Returns a presigned PUT, like create_import."""
+    pk = _user_pk()
+    if not pk:
+        return _error("Unauthorized", 401)
+    sub = pk.removeprefix("USER#")
+    item, data = _load_job(pk, item_id)
+    if not item:
+        return _error("Not found", 404)
+    if data.get("paperMode") != "exam-paper" or data.get("paperLayout", "separate") != "separate":
+        return _error("Separate answer keys are only for exam-paper imports with separate files", 400)
+    if data.get("status") not in ("AWAITING_UPLOAD", "UPLOADED"):
+        return _error("Answer keys can only be added before processing", 409)
+    uploads = data.get("answerKeyUploads") or []
+    if len(uploads) >= MAX_ANSWER_KEYS:
+        return _error(f"At most {MAX_ANSWER_KEYS} answer keys per paper", 400)
+    body = request.get_json(force=True) or {}
+    filename = _safe_import_filename(body.get("filename"))
+    if not filename or not filename.lower().endswith(".pdf"):
+        return _error("The answer key must be a .pdf file", 400)
+    kind = body.get("kind") if body.get("kind") in ANSWER_KEY_KINDS else "final"
+    upload_key = f"uploads/{sub}/{item_id}/keys/{len(uploads) + 1}-{filename}"
+    uploads.append({"filename": filename, "kind": kind, "uploadKey": upload_key})
+    data["answerKeyUploads"] = uploads
+    _save_job(pk, item_id, item, data)
+    upload_url = s3.generate_presigned_url(
+        "put_object", Params={"Bucket": ASSETS_BUCKET_NAME, "Key": upload_key}, ExpiresIn=900,
+    )
+    return _json({"uploadUrl": upload_url, "job": _job_from_item({**item, "data": json.dumps(data)})})
+
+
+@app.route("/data/imports/<item_id>/answer-key/apply", methods=["POST"])
+def apply_answer_key(item_id):
+    """Applies one version of the uploaded key(s) to every unpromoted draft
+    of the job. The pipeline already applied the version printed on the
+    paper's cover; this is the reviewer choosing another (or the one the
+    cover did not name). Matching is by question number, in code."""
+    pk = _user_pk()
+    if not pk:
+        return _error("Unauthorized", 401)
+    item, data = _load_job(pk, item_id)
+    if not item:
+        return _error("Not found", 404)
+    answer_key = data.get("answerKey") or {}
+    keys = answer_key.get("keys") or []
+    body = request.get_json(force=True) or {}
+    vid = body.get("versionId")
+    if not keys or vid not in {v["id"] for v in answer_key.get("versions") or []}:
+        return _error("Unknown answer-key version", 400)
+    merged = exam_paper.merge_answers(keys, vid)
+
+    resp = import_drafts_table.query(
+        KeyConditionExpression=Key("pk").eq(pk) & Key("sk").begins_with(f"DRAFT#{item_id}#"),
+    )
+    numbers = []
+    for d_item in resp.get("Items", []):
+        draft = json.loads(d_item["data"])
+        number = draft.get("questionNumber")
+        if number is None or draft.get("promoted"):
+            continue
+        numbers.append(number)
+        _apply_answer_to_draft(draft, merged.get(number), True)
+        if draft.get("chunk"):
+            # A later re-extract must keep this version, not the one the
+            # pipeline picked first.
+            draft["chunk"] = {**draft["chunk"], "answer": merged.get(number), "hasKey": True}
+        draft["updatedAt"] = int(time.time() * 1000)
+        import_drafts_table.put_item(Item={"pk": pk, "sk": d_item["sk"], "ttl": d_item.get("ttl"), "data": json.dumps(draft)})
+
+    warnings = [w for w in (answer_key.get("warnings") or []) if not w.startswith(("version-not-found", "key-missing-numbers", "key-extra-numbers"))]
+    warnings += exam_paper.reconcile_flags(numbers, merged)
+    data["answerKey"] = {**answer_key, "appliedVersion": vid, "warnings": warnings}
+    _save_job(pk, item_id, item, data)
+    return _json(_job_from_item({**item, "data": json.dumps(data)}))
+
+
+def _apply_answer_to_draft(draft, entry, has_key):
+    """Writes the official answer (or its absence) into a draft in place."""
+    applied = exam_paper.apply_answer(draft, entry) if has_key else {
+        **exam_paper.apply_answer(draft, None), "flags": (draft.get("flags") or []) + ["answer-missing"],
+    }
+    draft["alternatives"] = applied["alternatives"]
+    draft["flags"] = sorted(set(applied["flags"]))
+    draft["questionStatus"] = applied["questionStatus"]
+    draft["answerSource"] = applied["answerSource"]
+    draft["source"] = {
+        **(draft.get("source") or {}),
+        "answerKeyFile": applied["answerKeyFile"],
+        "answerKeyPage": applied["answerKeyPage"],
+        "answerKeyKind": applied["answerKeyKind"],
+    }
 
 
 @app.route("/data/imports/<item_id>/process", methods=["POST"])
@@ -1232,6 +1621,10 @@ def delete_import(item_id):
     if not pk:
         return _error("Unauthorized", 401)
     sub = pk.removeprefix("USER#")
+    # The stored paper and keys outlive the job's history entry while any
+    # question still links to them; they go with the bank or container.
+    if not _job_has_promoted_drafts(pk, item_id):
+        _delete_s3_prefix(f"sources/{sub}/{item_id}/")
     table.delete_item(Key={"pk": pk, "sk": f"IMPORTJOB#{item_id}"})
     _delete_job_drafts(pk, item_id)
     _delete_s3_prefix(f"uploads/{sub}/{item_id}/")
@@ -1284,6 +1677,13 @@ def _delete_s3_prefix(prefix):
         objects = [{"Key": e["Key"], "VersionId": e["VersionId"]} for e in entries]
         if objects:
             s3.delete_objects(Bucket=ASSETS_BUCKET_NAME, Delete={"Objects": objects, "Quiet": True})
+
+
+def _job_has_promoted_drafts(pk, job_id):
+    resp = import_drafts_table.query(
+        KeyConditionExpression=Key("pk").eq(pk) & Key("sk").begins_with(f"DRAFT#{job_id}#"),
+    )
+    return any(json.loads(i["data"]).get("promoted") for i in resp.get("Items", []))
 
 
 def _delete_job_drafts(pk, job_id):
@@ -1364,8 +1764,17 @@ def update_draft(item_id, index):
         return _error("Stem cannot be empty", 400)
     if len(alternatives) < 2:
         return _error("Need at least 2 alternatives", 400)
-    if not any(a["isCorrect"] for a in alternatives):
+    annulled = draft.get("questionStatus") == "annulled"
+    if not any(a["isCorrect"] for a in alternatives) and not annulled:
         return _error("Mark at least one alternative as correct", 400)
+
+    # Exam-paper drafts: an answer the reviewer sets or changes by hand is
+    # theirs, not the key's, and must not be shown as official.
+    before = sorted(a.get("letter") for a in (draft.get("alternatives") or []) if a.get("isCorrect"))
+    after = sorted(a["letter"] for a in alternatives if a["isCorrect"])
+    if draft.get("questionNumber") is not None and before != after and not annulled:
+        draft["answerSource"] = "student"
+        draft["flags"] = [f for f in (draft.get("flags") or []) if not f.startswith("answer-")]
 
     valid_letters = {a["letter"] for a in alternatives}
     images = []
@@ -1390,8 +1799,10 @@ def update_draft(item_id, index):
         "images": images,
         "error": None,
         # The reviewer has now looked at (and saved) the alternatives, so
-        # the "letters were renumbered, double-check" flag is resolved.
+        # the "letters were renumbered, double-check" flag is resolved, and
+        # so are the "check against the PDF" flags of an exam-paper draft.
         "lettersRelabeled": False,
+        "flags": [],
         "updatedAt": int(time.time() * 1000),
     })
     import_drafts_table.put_item(Item={
@@ -1603,6 +2014,9 @@ def re_extract_draft(item_id, index):
         "packId": job_data.get("packId"),
         "modelId": job_data.get("modelId"),
         "hint": hint,
+        # Lets import-extract adjust the job's counters instead of counting
+        # this question a second time.
+        "reExtract": True,
     }
     response = lambda_client.invoke(
         FunctionName=IMPORT_EXTRACT_LAMBDA_ARN,
@@ -1757,7 +2171,7 @@ def generate_explanations(item_id):
     requested = body.get("draftIndices")
     if requested is None:
         # Default: every successfully-extracted, not-yet-promoted draft.
-        indices = [i for i, d in drafts_by_index.items() if d.get("extractStatus") == "SUCCEEDED" and not d.get("promoted")]
+        indices = [i for i, d in drafts_by_index.items() if d.get("extractStatus") == "SUCCEEDED" and not d.get("promoted") and _promotable(d)]
     else:
         # Defensive filter — never queue an index that doesn't belong to
         # this job or didn't extract successfully, regardless of what the
@@ -1765,6 +2179,7 @@ def generate_explanations(item_id):
         indices = [
             i for i in requested
             if i in drafts_by_index and drafts_by_index[i].get("extractStatus") == "SUCCEEDED"
+            and _promotable(drafts_by_index[i])
         ]
     if not indices:
         return _error("No approved questions to process", 400)
@@ -1862,6 +2277,8 @@ def save_drafts_as_is(item_id):
         draft = json.loads(item["data"])
         if draft.get("promoted") or draft.get("extractStatus") != "SUCCEEDED":
             continue
+        if not _promotable(draft):
+            continue
 
         images = draft.get("images") or []
         question_id = f"{item_id}-{draft['index']:03d}"
@@ -1896,6 +2313,7 @@ def save_drafts_as_is(item_id):
         )
         if general_comment:
             question["generalComment"] = general_comment
+        question.update(_provenance(draft))
 
         questions_table.put_item(Item={"pk": pk, "sk": f"QUESTION#{question_id}", "data": json.dumps(question)})
 
@@ -1923,6 +2341,26 @@ def save_drafts_as_is(item_id):
     return _json({"ok": True, "saved": saved})
 
 
+def _promotable(draft):
+    """A question needs a correct alternative, except an annulled one (the
+    quiz leaves annulled questions out). An exam-paper draft whose answer
+    the key did not give waits for the reviewer to set it."""
+    return draft.get("questionStatus") == "annulled" or any(a.get("isCorrect") for a in (draft.get("alternatives") or []))
+
+
+def _provenance(draft):
+    """Exam-paper fields a promoted question keeps (see
+    docs/question-import-pipeline.md). Empty for any other import."""
+    if draft.get("questionNumber") is None:
+        return {}
+    source = dict(draft.get("source") or {})
+    source["questionNumber"] = draft.get("questionNumber")
+    out = {"source": source, "status": draft.get("questionStatus") or "valid"}
+    if draft.get("answerSource"):
+        out["answerSource"] = draft["answerSource"]
+    return out
+
+
 @app.route("/data/assets/presign", methods=["GET"])
 def presign_asset():
     pk = _user_pk()
@@ -1937,7 +2375,13 @@ def presign_asset():
     # `note/{noteId}/{filename}` is a study-note image (see upload_note_image);
     # every other 3-segment key is a question image.
     head, mid, tail = relative_key.split("/")
-    s3_key = f"notes/{sub}/{mid}/images/{tail}" if head == "note" else f"images/{sub}/{relative_key}"
+    if head == "note":
+        s3_key = f"notes/{sub}/{mid}/images/{tail}"
+    elif head == "source":
+        # Exam-paper PDFs a question links to: sources/{sub}/{jobId}/{file}.
+        s3_key = f"sources/{sub}/{mid}/{tail}"
+    else:
+        s3_key = f"images/{sub}/{relative_key}"
     url = s3.generate_presigned_url(
         "get_object",
         Params={"Bucket": ASSETS_BUCKET_NAME, "Key": s3_key},

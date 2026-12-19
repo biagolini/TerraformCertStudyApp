@@ -21,7 +21,7 @@ import { IconComponent } from './icon.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (groups().length === 0) {
-      <p class="empty-hint">{{ i18n.t('quizSetup.noBanks') }}</p>
+      <p class="empty-hint">{{ i18n.tt('quizSetup.noBanks', studyTrack()) }}</p>
     }
     @for (group of groups(); track group.author) {
       <div class="bank-group">
@@ -36,7 +36,7 @@ import { IconComponent } from './icon.component';
           }
         </div>
         @if (group.banks.length === 0) {
-          <p class="empty-hint">{{ i18n.t('banks.authorEmpty') }}</p>
+          <p class="empty-hint">{{ i18n.tt('banks.authorEmpty', studyTrack()) }}</p>
         }
         <div class="bank-grid">
           @for (b of group.banks; track b.bank.id) {
@@ -74,6 +74,8 @@ export class BankPickerComponent {
   private readonly authors = inject(AuthorsService);
   private readonly packs = inject(PacksService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly selected = input.required<ReadonlySet<string>>();
   readonly selectedChange = output<ReadonlySet<string>>();

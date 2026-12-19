@@ -11,7 +11,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
   template: `
     <div class="login-page">
       <div class="login-card">
-        <h1>Cert Study Assistant</h1>
+        <h1>Studium</h1>
         <p class="subtitle">{{ i18n.t('login.subtitle') }}</p>
 
         @if (error()) {

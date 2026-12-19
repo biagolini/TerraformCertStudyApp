@@ -2,6 +2,7 @@ import { IconComponent } from './icon.component';
 import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { NotesService } from '../../core/services/notes.service';
+import { scopeForPack } from '../../core/utils/note-scope.util';
 import { PacksService } from '../../core/services/packs.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 
@@ -39,7 +40,7 @@ export class SaveAsNoteComponent {
     this.busy.set(true);
     this.error.set(null);
     try {
-      const note = await this.notes.create(packId, this.title(), this.content(), this.tags());
+      const note = await this.notes.create(scopeForPack(packId), this.title(), this.content(), this.tags());
       void this.router.navigate(['/exam', packId, 'notes', note.id]);
     } catch (err) {
       this.error.set(err instanceof Error ? err.message : String(err));

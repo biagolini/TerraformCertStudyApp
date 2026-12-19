@@ -79,15 +79,16 @@ backend/
 | PUT | `/data` | Batch write all entities |
 | PUT | `/data/settings` | Update settings |
 | PUT | `/data/packs/{id}` | Upsert a certification (pack) |
-| DELETE | `/data/packs/{id}` | Delete a certification, cascading to banks, questions (+ images), notes (+ S3 prefix), transcripts, chats, import jobs and attempts |
+| DELETE | `/data/packs/{id}` | Delete a certification, cascading to banks, questions (+ images), transcripts, chats, import jobs and attempts. Notes follow the stored `SETTINGS.noteDeletion` (default: keep them, removing the link with a conditional write); deleted ones lose their S3 prefix, and notes shared with all certifications or a provider are never deleted here |
 | PUT | `/data/banks/{id}` | Upsert a question bank (`packId` required) |
 | DELETE | `/data/banks/{id}` | Delete a bank and its questions (+ images) |
 | PUT | `/data/profile` | Upsert the student profile |
-| PUT | `/data/notes/{id}` | Upsert note metadata (`packId` required) |
+| PUT | `/data/notes/{id}` | Upsert note metadata. `scope` (`{ all, providers, packIds }`) is validated; a new note needs at least one association; the legacy `packId` is dropped once a scope is written |
 | DELETE | `/data/notes/{id}` | Delete a note and its S3 prefix |
 | GET / PUT | `/data/notes/{id}/content` | Read / write the note's Markdown body in S3 (1 MB cap; the metadata row must exist) |
 | POST | `/data/notes/{id}/images` | Presigned PUT for a note image; returns the `note/{noteId}/{filename}` reference |
 | PUT | `/data/questions/{id}` | Upsert a question |
+| POST | `/data/questions/{id}/correction` | Apply a user-approved correction to an existing question (see below) |
 | DELETE | `/data/questions/{id}` | Delete a question |
 | PUT | `/data/scripts/{id}` | Upsert a script |
 | DELETE | `/data/scripts/{id}` | Delete a script |
@@ -96,11 +97,15 @@ backend/
 | GET | `/data/models` | List usable Bedrock models |
 | POST | `/data/imports` | Validates the pack and the target bank (`bankId`, must belong to the pack), creates an `IMPORTJOB#` record (`AWAITING_UPLOAD`), returns a presigned S3 PUT URL |
 | POST | `/data/imports/{id}/confirm-upload` | Marks a job `UPLOADED` once the browser's presigned PUT resolves |
+| POST | `/data/imports/{id}/answer-keys` | Exam-paper jobs only: adds one answer-key PDF (`{filename, kind}`, at most 3) before processing and returns its presigned PUT |
+| POST | `/data/imports/{id}/answer-key/apply` | Exam-paper jobs only: applies another version of the key(s) (`{versionId}`) to every unpromoted draft, matched by question number in code |
 | POST | `/data/imports/{id}/process` | Explicitly starts the Step Functions extraction for one uploaded (or previously failed) job |
 | GET | `/data/imports/{id}` | Poll one import job's status |
 | GET | `/data/imports` | List the user's import jobs |
 | GET | `/data/assets/presign` | Presigned GET URL for one question image (`?key={jobId}/{questionId}/{filename}`) or note image (`?key=note/{noteId}/{filename}`) |
 | POST | `/data/assets/upload` | Presigned PUT URL for a single hand-attached image (Add ready-made / edit mode) — mints its own id for the `{jobId}/{questionId}/{filename}` key shape, since a manual image isn't tied to any import job |
+
+**Question corrections.** `POST /data/questions/{id}/correction` takes `{ "question": {...} }` and never creates an item: it reads the stored row (404 when missing), checks the pasted question against it (every stored key present with the same type, no unknown keys, `id`/`packId`/`bankId`/`createdAt` unchanged, valid alternatives; 400 otherwise), then writes with `UpdateItem` under `attribute_exists(pk) AND #data = :old`, so a concurrent edit answers 409 instead of being overwritten. The id always comes from the URL. Fields the correction leaves out keep their stored value, and the Lambda sets `updatedAt` and `correctedByUser: true`. This is the only route that uses `dynamodb:UpdateItem`.
 
 **Model discovery (`GET /data/models`):**
 - Calls `ListFoundationModels(byOutputModality=TEXT)` + `ListInferenceProfiles(SYSTEM_DEFINED)`
@@ -114,7 +119,7 @@ backend/
 Two independent Step Functions Standard workflows with a human review step between them — a structure-extraction phase, a review screen, then an explanation-generation phase. Four plain-Python Lambdas, not behind API Gateway:
 
 1. **`import-preprocess`** — splits the uploaded PDF/Markdown/ZIP into per-question chunks (text + candidate images), no AI involved. Part of Phase 1 (`study-import-exam`), started explicitly by `POST /data/imports/{id}/process`.
-2. **`import-extract`** (Phase 1's Map state, `MaxConcurrency: 4`, also invoked directly for a single-question re-extract) — one Bedrock Converse call per chunk, forcing structured JSON via tool-use — structure only (stem/alternatives/domain/title), no explanation. The model is a per-import choice from the frontend's "Exam import model" setting (default Nova Pro), not hardcoded — see the pipeline doc's "Model selection" for how a stronger model's much tighter Bedrock quota is absorbed. Writes a draft row per chunk, always — even on failure.
+2. **`import-extract`** (Phase 1's Map state, `MaxConcurrency: 3`, also invoked directly for a single-question re-extract) — one Bedrock Converse call per chunk, forcing structured JSON via tool-use — structure only (stem/alternatives/domain/title), no explanation. The model is a per-import choice from the frontend's "Exam import model" setting (default Nova Pro), not hardcoded — see the pipeline doc's "Model selection" for how a stronger model's much tighter Bedrock quota is absorbed. Writes a draft row per chunk, always — even on failure.
 3. **`import-explain`** (Phase 2's Map state, concurrency chosen by the user (1-10, default 4), `study-import-exam-explain`; named-error retries, see the pipeline doc's "Phase 2 reliability") — one AgentCore Runtime review-agent call per human-approved draft, writing the final `Question` and flipping that draft's `promoted` flag. Started explicitly by `POST /data/imports/{id}/generate-explanations` once the user reviews and submits drafts from `features/import-review`.
 4. **`import-finalize`** — shared by both phases (`event["phase"]` selects the status vocabulary) — aggregates a Map's results into the job's status.
 
@@ -130,7 +135,7 @@ Four single-table-design tables, all partitioned per user (`pk = USER#{sub}`): a
 |------|-------------|
 | Lambda converse | `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` on foundation-models + inference-profiles |
 | Lambda review | `bedrock-agentcore:InvokeAgentRuntime` on the review agent's Runtime |
-| Lambda data | DynamoDB CRUD + `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles` + S3 `PutObject` on `uploads/*`, `GetObject`/`PutObject`/`DeleteObject` on `images/*` and `notes/*`, `ListBucket` limited to `uploads/`, `scratch/`, `notes/` (assets bucket) + `states:StartExecution` on both `study-import-exam` and `study-import-exam-explain` + `lambda:InvokeFunction` on `import-extract` (per-question re-extract) |
+| Lambda data | DynamoDB CRUD (`UpdateItem` only for question corrections) + `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles` + S3 `PutObject` on `uploads/*`, `GetObject`/`PutObject`/`DeleteObject` on `images/*` and `notes/*`, `ListBucket` limited to `uploads/`, `scratch/`, `notes/` (assets bucket) + `states:StartExecution` on both `study-import-exam` and `study-import-exam-explain` + `lambda:InvokeFunction` on `import-extract` (per-question re-extract) |
 | Lambda import-preprocess | S3 `GetObject` on `uploads/*`, `PutObject` on `scratch/*`; DynamoDB `GetItem`/`PutItem` on the general table |
 | Lambda import-extract | S3 `GetObject` on `scratch/*`, `PutObject` on `images/*`; DynamoDB `UpdateItem` (general table) + `GetItem`/`PutItem` (import-drafts table); `bedrock:InvokeModel` |
 | Lambda import-explain | DynamoDB `GetItem`/`UpdateItem` (general + import-drafts tables), `PutItem` (questions table); `bedrock-agentcore:InvokeAgentRuntime` on the review agent's Runtime |
@@ -145,3 +150,8 @@ Four single-table-design tables, all partitioned per user (`pk = USER#{sub}`): a
 - [Bulk exam import pipeline](./question-import-pipeline.md)
 - [Architecture overview](./architecture.md)
 - [Frontend documentation](./frontend.md)
+
+## Shared Lambda module: `lambda/shared/exam_paper.py`
+
+The exam-paper import (see [question-import-pipeline.md](./question-import-pipeline.md), "Exam paper and answer key as separate PDFs") needs the same deterministic logic in three Lambdas: `import_preprocess` splits the paper and parses the keys, `import_extract` applies the official answer to each draft, and `data` re-applies another version at review time. It lives in one plain module, standard library only, that each of those Lambdas' build step copies next to its `app.py` (and lists in its `filesha256` trigger). It is not a Lambda layer. Its unit tests sit next to it: `python3 -m unittest test_exam_paper -v` from `backend/infrastructure/lambda/shared/`. The test file is not packaged.
+

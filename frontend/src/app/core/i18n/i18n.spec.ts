@@ -28,8 +28,23 @@ describe('i18n dictionaries', () => {
       ...['updatedAt', 'createdAt', 'title', 'wordCount'].map((f) => `notes.sort_${f}`),
       ...['cards', 'table'].map((v) => `notes.view_${v}`),
       ...['correct', 'partial', 'incorrect'].map((v) => `quizRunner.verdict_${v}`),
+      ...['empty', 'parse', 'notObject', 'missing', 'type', 'id', 'locked', 'unknown', 'alternatives'].map((c) => `correction.err.${c}`),
+      ...['network', 'permission', 'notFound', 'conflict', 'server'].map((c) => `correction.save.${c}`),
+      ...['preliminary', 'final', 'rectified'].map((k) => `importExam.keyKind_${k}`),
+      ...['broken-layout', 'broken-number', 'mentions-figure', 'empty-alternative', 'stray-letter', 'unusual-alternative-count', 'answer-missing', 'answer-letter-not-found', 'answer-read-by-ai', 'other'].map((f) => `importDraft.paperFlag_${f}`),
+      ...['combined', 'separate', 'paper-only', 'other'].flatMap((l) => [`importExam.paper.layout_${l}`, `importExam.paper.layoutHint_${l}`]),
+      ...['annulled', 'outdated', 'answer-changed'].map((st) => `source.status_${st}`),
+      ...['outdated', 'out-of-scope', 'other'].map((r) => `disregard.reason_${r}`),
+      ...['certification', 'concurso'].flatMap((t) => [`studyGoal.name_${t}`, `studyGoal.short_${t}`, `studyGoal.hint_${t}`]),
       ...['date', 'alpha', 'count'].flatMap((k) => ['asc', 'desc'].map((d) => `notes.sortDir_${k}_${d}`)),
     ];
     expect(dynamic.filter((k) => !(k in EN))).toEqual([]);
+  });
+
+  it('every study-track override has a base key', () => {
+    // I18nService.tt falls back to the base key, so an override without one
+    // would show text only in concurso mode and a raw key everywhere else.
+    const orphans = Object.keys(EN).filter((k) => k.endsWith('.concurso') && !(k.slice(0, -'.concurso'.length) in EN));
+    expect(orphans).toEqual([]);
   });
 });

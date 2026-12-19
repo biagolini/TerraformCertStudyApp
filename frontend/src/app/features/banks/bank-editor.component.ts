@@ -20,13 +20,13 @@ import { I18nService } from '../../core/i18n/i18n.service';
         <header class="ui-modal-head">
           <div>
             <h2 id="bank-editor-title">{{ bank() ? i18n.t('banks.editBank') : i18n.t('banks.newBank') }}</h2>
-            <p>{{ i18n.t('banks.editorHint') }}</p>
+            <p>{{ i18n.tt('banks.editorHint', studyTrack()) }}</p>
           </div>
           <button type="button" class="ui-btn ui-btn-ghost ui-btn-icon" (click)="closed.emit()" [attr.aria-label]="i18n.t('common.close')"><app-icon name="x" /></button>
         </header>
         <div class="ui-modal-body">
           <div class="context">
-            <span class="ui-label">{{ i18n.t('banks.certification') }}</span>
+            <span class="ui-label">{{ i18n.tt('banks.certification', studyTrack()) }}</span>
             <span class="context-name">
               @if (pack()?.code) {
                 <span class="ui-code" [style.--chip-color]="pack()?.color">{{ pack()?.code }}</span>
@@ -53,8 +53,8 @@ import { I18nService } from '../../core/i18n/i18n.service';
               }
             </label>
             <label class="ui-field">
-              <span>{{ i18n.t('banks.version') }}</span>
-              <input class="ui-input" name="version" [(ngModel)]="draft.version" [placeholder]="i18n.t('banks.versionPlaceholder')" />
+              <span>{{ i18n.tt('banks.version', studyTrack()) }}</span>
+              <input class="ui-input" name="version" [(ngModel)]="draft.version" [placeholder]="i18n.tt('banks.versionPlaceholder', studyTrack())" />
             </label>
           </div>
           <label class="ui-field">
@@ -128,6 +128,8 @@ export class BankEditorComponent implements OnInit {
   private readonly questions = inject(QuestionsService);
   private readonly packs = inject(PacksService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly packId = input.required<string>();
   readonly bank = input<QuestionBank | null>(null);

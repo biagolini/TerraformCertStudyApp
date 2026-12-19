@@ -1,3 +1,6 @@
+import { DisregardControlComponent } from '../../shared/components/disregard-control.component';
+import { SourcePdfService } from '../../core/services/source-pdf.service';
+import { SourceLinksComponent } from '../../shared/components/source-links.component';
 import { IconComponent } from '../../shared/components/icon.component';
 import { TutorDialogComponent } from '../tutor/tutor-dialog.component';
 import { SummaryNotePickerComponent } from '../notes/summary-note-picker.component';
@@ -22,11 +25,12 @@ import { BedrockService, TranslatedReviewContent } from '../../core/services/bed
 import { QuestionsService } from '../../core/services/questions.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { QuestionCorrectionComponent } from './question-correction.component';
 
 @Component({
   selector: 'app-quiz-runner',
   standalone: true,
-  imports: [IconComponent, AiDisclaimerComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, FormsModule, TutorDialogComponent, SummaryNotePickerComponent],
+  imports: [IconComponent, AiDisclaimerComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, FormsModule, TutorDialogComponent, SummaryNotePickerComponent, QuestionCorrectionComponent, SourceLinksComponent, DisregardControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (question(); as q) {
@@ -84,7 +88,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
         @if (clockUnavailable()) {
           <p class="clock-unavailable">
             <app-icon name="clock" size="14" />
-            {{ i18n.t('quizRunner.clockUnavailable') }}
+            {{ i18n.tt('quizRunner.clockUnavailable', studyTrack()) }}
           </p>
         }
 
@@ -279,6 +283,10 @@ import { I18nService } from '../../core/i18n/i18n.service';
                 </svg>
               </button>
             </div>
+            <!-- The paper link helps while answering (figures, formulas);
+                 the answer key and the official-answer badge wait until the
+                 question is checked, since they reveal the answer. -->
+            <app-source-links [source]="q.source" [answerSource]="q.answerSource" [status]="q.status" [showAnswerKey]="answer().checked" />
             <div class="q-stem">
               @if (showTranslated()) {
                 <app-markdown-renderer [source]="displayStem(q)" />
@@ -380,6 +388,9 @@ import { I18nService } from '../../core/i18n/i18n.service';
                 [message]="i18n.t('reviewViewer.aiDisclaimerReview')"
               />
             }
+
+            <app-disregard-control [reason]="quiz.isCurrentExcluded() ? (q.disregarded ?? 'other') : null" (changed)="quiz.setCurrentDisregarded($event)" />
+            <app-question-correction [question]="q" />
 
             <div class="runner-actions">
               <button type="button" class="ui-btn" [disabled]="progress().index === 0" (click)="quiz.previous()">{{ i18n.t('importReview.previous') }}</button>
@@ -833,7 +844,22 @@ export class QuizRunnerComponent {
   private readonly packs = inject(PacksService);
   private readonly router = inject(Router);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
+  private readonly sourcePdfs = inject(SourcePdfService);
+  /** Downloads, in the background, the original PDFs of the questions this
+   * mock exam drew, so opening one during the exam is instant (one copy per
+   * file, see SourcePdfService). Nothing happens for questions without a
+   * stored source. */
+  private readonly prefetchSources = effect(() => {
+    const keys: string[] = [];
+    for (const q of this.quiz.questions()) {
+      if (q.source?.paperFile) keys.push(q.source.paperFile);
+      if (q.source?.answerKeyFile) keys.push(q.source.answerKeyFile);
+    }
+    if (keys.length > 0) untracked(() => this.sourcePdfs.prefetch(keys));
+  });
   protected readonly question = this.quiz.currentQuestion;
   protected readonly isQuestionStarred = computed(() => {
     const q = this.question();

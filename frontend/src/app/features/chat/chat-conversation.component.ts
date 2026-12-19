@@ -71,7 +71,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
           @if (s.messages.length === 0) {
             <div class="empty-chat">
               <p class="empty-title">{{ i18n.t('chatConversation.startTheConversation') }}</p>
-              <p class="empty-body">{{ i18n.t('chatConversation.startHint') }}</p>
+              <p class="empty-body">{{ i18n.tt('chatConversation.startHint', studyTrack()) }}</p>
             </div>
           } @else {
             <div class="messages">
@@ -412,6 +412,8 @@ export class ChatConversationComponent {
   private readonly exportService = inject(ExportService);
   private readonly dialog = inject(MatDialog);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly session = input<ChatSession | null>(null);
   readonly showBackButton = input<boolean>(false);

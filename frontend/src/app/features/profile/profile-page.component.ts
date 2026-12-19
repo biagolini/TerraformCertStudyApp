@@ -9,6 +9,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import { PROVIDER_CATEGORIES, ProviderCategory } from '../../core/models/pack.model';
 import { CERT_TRACK_STATUSES, CertTrackStatus, EXPERIENCE_LEVELS, StudentProfile } from '../../core/models/profile.model';
 import { examPath } from '../../core/utils/routes.util';
+import { STUDY_TRACKS, trackConfig, trackOf } from '../../core/models/study-track.model';
 
 interface TrackRow {
   key: string;
@@ -38,14 +39,26 @@ type IdentityDraft = Pick<StudentProfile, 'name' | 'headline' | 'bio' | 'experie
     <div class="ui-page">
       <header class="ui-page-head">
         <div>
-          <h1>{{ i18n.t('profile.title') }}</h1>
-          <p>{{ i18n.t('profile.subtitle') }}</p>
+          <h1>{{ i18n.tt('profile.title', goal()) }}</h1>
+          <p>{{ i18n.tt('profile.subtitle', goal()) }}</p>
         </div>
-        <a routerLink="/" class="ui-btn">{{ i18n.t('workspace.allCertifications') }}</a>
+        <a routerLink="/" class="ui-btn">{{ i18n.tt('workspace.allCertifications', goal()) }}</a>
       </header>
 
+      <section class="ui-card goal">
+        <div>
+          <strong>{{ i18n.t('studyGoal.label') }}</strong>
+          <p class="ui-muted small">{{ i18n.t('studyGoal.profileHint') }}</p>
+        </div>
+        <div class="ui-segmented" role="radiogroup" [attr.aria-label]="i18n.t('studyGoal.label')">
+          @for (t of goalOptions; track t) {
+            <button type="button" role="radio" [attr.aria-checked]="goal() === t" [class.on]="goal() === t" (click)="profile.setGoal(t)">{{ i18n.t('studyGoal.name_' + t) }}</button>
+          }
+        </div>
+      </section>
+
       <div class="counters">
-        <div class="ui-card counter"><span class="c-icon good" aria-hidden="true"><app-icon name="trophy" size="22" /></span><div><strong>{{ counts().earned }}</strong><span>{{ i18n.t('profile.earnedCerts') }}</span></div></div>
+        <div class="ui-card counter"><span class="c-icon good" aria-hidden="true"><app-icon name="trophy" size="22" /></span><div><strong>{{ counts().earned }}</strong><span>{{ i18n.tt('profile.earnedCerts', goal()) }}</span></div></div>
         <div class="ui-card counter"><span class="c-icon warn" aria-hidden="true"><app-icon name="target" size="22" /></span><div><strong>{{ counts().track }}</strong><span>{{ i18n.t('profile.inTrack') }}</span></div></div>
         <div class="ui-card counter"><span class="c-icon info" aria-hidden="true"><app-icon name="book-open" size="22" /></span><div><strong>{{ packs.packs().length }}</strong><span>{{ i18n.t('profile.activeStudies') }}</span></div></div>
       </div>
@@ -57,7 +70,7 @@ type IdentityDraft = Pick<StudentProfile, 'name' | 'headline' | 'bio' | 'experie
               <span class="avatar" aria-hidden="true">@if (initials()) { {{ initials() }} } @else { <app-icon name="user" size="22" /> }</span>
               <div>
                 <strong>{{ i18n.t('profile.identity') }}</strong>
-                <span class="ui-faint">{{ draft.headline || i18n.t('profile.candidate') }}</span>
+                <span class="ui-faint">{{ draft.headline || i18n.tt('profile.candidate', goal()) }}</span>
               </div>
             </div>
             <label class="ui-field"><span>{{ i18n.t('profile.name') }}</span><input class="ui-input" name="name" [(ngModel)]="draft.name" autocomplete="name" /></label>
@@ -79,13 +92,14 @@ type IdentityDraft = Pick<StudentProfile, 'name' | 'headline' | 'bio' | 'experie
 
           <section class="ui-card">
             <strong>{{ i18n.t('profile.accommodation') }}</strong>
-            <p class="ui-muted small">{{ i18n.t('profile.accommodationHint') }}</p>
+            <p class="ui-muted small">{{ i18n.tt('profile.accommodationHint', goal()) }}</p>
             <label class="switch-row">
               <input type="checkbox" [checked]="profile.profile().useAccommodationByDefault" (change)="profile.save({ useAccommodationByDefault: $any($event.target).checked })" />
               <span>{{ i18n.t('profile.useAccommodation') }}</span>
             </label>
           </section>
 
+          @if (config().showEcosystemInterests) {
           <section class="ui-card interests">
             <strong>{{ i18n.t('profile.interests') }}</strong>
             <p class="ui-muted small">{{ i18n.t('profile.interestsHint') }}</p>
@@ -99,18 +113,21 @@ type IdentityDraft = Pick<StudentProfile, 'name' | 'headline' | 'bio' | 'experie
               <input class="ui-input" [(ngModel)]="draft.otherInterests" (blur)="profile.save({ otherInterests: draft.otherInterests })" [placeholder]="i18n.t('profile.otherPlaceholder')" [attr.aria-label]="i18n.t('profile.otherPlaceholder')" />
             }
           </section>
+          }
         </div>
 
         <section class="tracker">
           <div class="ui-card tracker-head">
-            <strong>{{ i18n.t('profile.tracker') }}</strong>
-            <p class="ui-muted small">{{ i18n.t('profile.trackerHint') }}</p>
+            <strong>{{ i18n.tt('profile.tracker', goal()) }}</strong>
+            <p class="ui-muted small">{{ i18n.tt('profile.trackerHint', goal()) }}</p>
+            @if (config().showCatalog) {
             <div class="ui-chip-row">
               <button type="button" class="ui-chip" [class.active]="eco() === 'all'" (click)="eco.set('all')">{{ i18n.t('home.allEcosystems') }}</button>
               @for (p of providersWithRows(); track p) {
                 <button type="button" class="ui-chip" [class.active]="eco() === p" (click)="eco.set(p)">{{ i18n.t('provider.' + p) }}</button>
               }
             </div>
+            }
             <div class="filters">
               <label class="ui-search">
                 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M11 18a7 7 0 100-14 7 7 0 000 14zm9 2l-4-4"/></svg>
@@ -260,6 +277,16 @@ type IdentityDraft = Pick<StudentProfile, 'name' | 'headline' | 'bio' | 'experie
         align-items: center;
         gap: var(--space-sm);
       }
+      .goal {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-md);
+      }
+      .goal p {
+        margin: 0;
+      }
       .interests {
         display: flex;
         flex-direction: column;
@@ -352,6 +379,10 @@ export class ProfilePageComponent implements OnInit {
   protected readonly providers = PROVIDER_CATEGORIES;
   protected readonly statuses = CERT_TRACK_STATUSES;
   protected readonly experienceLevels = EXPERIENCE_LEVELS;
+  protected readonly goalOptions = STUDY_TRACKS;
+
+  readonly goal = computed(() => this.profile.goal());
+  readonly config = computed(() => trackConfig(this.goal()));
 
   protected draft: IdentityDraft = this.toDraft();
   readonly saved = signal(false);
@@ -369,7 +400,9 @@ export class ProfilePageComponent implements OnInit {
   private readonly allRows = computed<TrackRow[]>(() => {
     const tracks = this.profile.profile().tracks;
     const packsByCatalog = new Map(this.packs.packs().filter((p) => p.catalogId).map((p) => [p.catalogId!, p.id]));
-    const rows: TrackRow[] = this.catalog.entries().map((e) => ({
+    const goal = this.goal();
+    const catalog = this.config().showCatalog ? this.catalog.entries() : [];
+    const rows: TrackRow[] = catalog.map((e) => ({
       key: e.id,
       name: e.name,
       code: e.code,
@@ -383,7 +416,8 @@ export class ProfilePageComponent implements OnInit {
       packId: packsByCatalog.get(e.id) ?? null,
       entry: e,
     }));
-    for (const p of this.packs.packs().filter((x) => !x.catalogId)) {
+    // Hand-made containers of the goal's track (a catalog one is listed with its entry above).
+    for (const p of this.packs.packs().filter((x) => (this.config().showCatalog ? !x.catalogId : true) && trackOf(x) === goal)) {
       const key = this.profile.trackKey(p);
       rows.push({
         key,

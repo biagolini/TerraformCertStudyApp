@@ -34,7 +34,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
       @if (count() === 0) {
         <div class="empty">
           <p class="empty-title">{{ i18n.t('chatList.noConversationsYet') }}</p>
-          <p class="empty-body">{{ i18n.t('chatList.noConversationsHint') }}</p>
+          <p class="empty-body">{{ i18n.tt('chatList.noConversationsHint', studyTrack()) }}</p>
         </div>
       } @else {
         <ul class="card-grid">
@@ -159,6 +159,8 @@ export class ChatListComponent {
   private readonly packs = inject(PacksService);
   private readonly dialog = inject(MatDialog);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly sessions = this.chatService.sessions;
   readonly count = this.chatService.count;

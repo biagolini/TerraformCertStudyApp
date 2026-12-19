@@ -1,13 +1,13 @@
 # Architecture
 
-AI-powered certification exam preparation using Amazon Bedrock with streaming responses.
+Studium: AI-powered preparation for IT certification and public-service exams, using Amazon Bedrock with streaming responses.
 
 ## Overview
 
 ```mermaid
 graph TB
     subgraph Client
-        Browser["Angular SPA<br/>(cert.yourdomain.com)"]
+        Browser["Angular SPA<br/>(studium.yourdomain.com)"]
     end
 
     subgraph AWS Cloud
@@ -19,7 +19,7 @@ graph TB
         LData["Lambda data<br/>(Flask + Web Adapter)"]
         Bedrock["Amazon Bedrock<br/>(dynamic model list)"]
         DynamoDB["DynamoDB<br/>(user data)"]
-        R53["Route53<br/>cert.yourdomain.com"]
+        R53["Route53<br/>studium.yourdomain.com"]
         ACM["ACM Certificate"]
         Assets["S3 Bucket<br/>(private: uploads/scratch/images/notes)"]
         SFN["Step Functions<br/>study-import-exam"]

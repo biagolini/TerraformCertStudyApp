@@ -27,7 +27,7 @@ const CHART_PAD = 28;
       <header class="ui-page-head">
         <div>
           <h2>{{ i18n.t('performance.title') }}</h2>
-          <p>{{ i18n.t('performance.subtitle') }}</p>
+          <p>{{ i18n.tt('performance.subtitle', studyTrack()) }}</p>
         </div>
         <button type="button" class="ui-btn ui-btn-primary" (click)="goToQuiz()">{{ i18n.t('performance.newMock') }}</button>
       </header>
@@ -37,7 +37,7 @@ const CHART_PAD = 28;
       } @else if (all().length === 0) {
         <section class="ui-empty">
           <h3>{{ i18n.t('performance.emptyTitle') }}</h3>
-          <p>{{ i18n.t('performance.emptyBody') }}</p>
+          <p>{{ i18n.tt('performance.emptyBody', studyTrack()) }}</p>
           <button type="button" class="ui-btn ui-btn-primary" (click)="goToQuiz()">{{ i18n.t('performance.newMock') }}</button>
         </section>
       } @else {
@@ -73,13 +73,13 @@ const CHART_PAD = 28;
 
         <section class="ui-card">
           <div class="section-head">
-            <strong>{{ i18n.t('performance.mastery') }}</strong>
+            <strong>{{ i18n.tt('performance.mastery', studyTrack()) }}</strong>
             <span class="ui-faint">{{ i18n.t('performance.masteryHint') }}</span>
           </div>
           @if (weak().length > 0) {
             <div class="weak" role="note">
-              <strong>{{ i18n.t('performance.focusTitle') }}</strong>
-              <span>{{ i18n.t('performance.focusBody', { domains: weakNames() }) }}</span>
+              <strong>{{ i18n.tt('performance.focusTitle', studyTrack()) }}</strong>
+              <span>{{ i18n.tt('performance.focusBody', studyTrack(), { domains: weakNames() }) }}</span>
             </div>
           }
           <div class="mastery">
@@ -297,6 +297,8 @@ export class PerformancePageComponent {
   private readonly router = inject(Router);
   private readonly banks = inject(BanksService);
   protected readonly i18n = inject(I18nService);
+  /** Study track of the workspace's container: picks the concurso wording where it differs. */
+  protected readonly studyTrack = inject(PacksService).activeTrack;
 
   readonly packId = input.required<string>();
 
