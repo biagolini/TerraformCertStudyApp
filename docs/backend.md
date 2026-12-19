@@ -79,11 +79,11 @@ backend/
 | PUT | `/data` | Batch write all entities |
 | PUT | `/data/settings` | Update settings |
 | PUT | `/data/packs/{id}` | Upsert a certification (pack) |
-| DELETE | `/data/packs/{id}` | Delete a certification, cascading to banks, questions (+ images), notes (+ S3 prefix), transcripts, chats, import jobs and attempts |
+| DELETE | `/data/packs/{id}` | Delete a certification, cascading to banks, questions (+ images), transcripts, chats, import jobs and attempts. Notes follow the stored `SETTINGS.noteDeletion` (default: keep them, removing the link with a conditional write); deleted ones lose their S3 prefix, and notes shared with all certifications or a provider are never deleted here |
 | PUT | `/data/banks/{id}` | Upsert a question bank (`packId` required) |
 | DELETE | `/data/banks/{id}` | Delete a bank and its questions (+ images) |
 | PUT | `/data/profile` | Upsert the student profile |
-| PUT | `/data/notes/{id}` | Upsert note metadata (`packId` required) |
+| PUT | `/data/notes/{id}` | Upsert note metadata. `scope` (`{ all, providers, packIds }`) is validated; a new note needs at least one association; the legacy `packId` is dropped once a scope is written |
 | DELETE | `/data/notes/{id}` | Delete a note and its S3 prefix |
 | GET / PUT | `/data/notes/{id}/content` | Read / write the note's Markdown body in S3 (1 MB cap; the metadata row must exist) |
 | POST | `/data/notes/{id}/images` | Presigned PUT for a note image; returns the `note/{noteId}/{filename}` reference |

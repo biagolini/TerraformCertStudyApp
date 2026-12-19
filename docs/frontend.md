@@ -21,13 +21,14 @@ Routes live in `src/app/app.routes.ts`. Every page is lazy-loaded with `loadComp
 | `/profile` | `ProfilePageComponent` |
 | `/settings` | `SettingsPageComponent` (wraps `SettingsComponent`) |
 | `/costs` | `CostsPageComponent` |
+| `/notes[/:noteId]` | `NotesPageComponent` in global mode: every note, with filters by provider, certification and missing association (same component as the workspace tab, see Study Notes) |
 | `/exam/:packId` | `ExamWorkspaceComponent`, the certification workspace; children below |
 | `…/banks` | `BanksPageComponent` (banks grouped by author; ordered through `bank-sort-menu.component.ts`: name in natural order, number of questions or last updated, ascending or descending, `sortBanks` in `core/models/bank.model.ts`; saved in `AppSettings.bankSort`, default name A to Z) |
 | `…/banks/:bankId[/:questionId]` | `QuestionsPageComponent` (`bankId` = `all` for every bank) |
 | `…/import[?author=]`, `…/import/:bankId` and `…/import/:bankId/:jobId` | `ImportHubPageComponent` (pick author + practice exam, import history), `ImportExamPageComponent` (upload and process files of that one exam), `ImportReviewPageComponent` |
 | `…/quiz` | `QuizComponent` (setup, runner, results, history) |
 | `…/performance` | `PerformancePageComponent` |
-| `…/notes[/:noteId]` | `NotesPageComponent` / `NoteEditorComponent` |
+| `…/notes[/:noteId]` | `NotesPageComponent` / `NoteEditorComponent`, the notes shown in that certification |
 | `…/transcripts[/:scriptId]`, `…/chat[/:chatId]`, `…/export` | transcripts, tutor chat, export, all scoped to the certification |
 
 The `/exam/:packId` route runs `packIdResolver`, which waits for the first pack load and then makes the URL's pack the active one (`SettingsService.activePackId`) before any child renders, so every pack-scoped service (questions, banks, notes, chats, scripts, quiz) already points at it. An unknown id redirects to Home. A bare `/exam/:packId` (no tab) hits `firstWorkspaceTabGuard`, which redirects to the first tab the user has visible in their chosen order (`SettingsService.orderedNavItems` minus `hiddenNavTabs`), not a hardcoded `banks`, so a student who put Mock exams first and hid Question banks lands on Mock exams. The router uses `paramsInheritanceStrategy: 'always'`, so child pages receive `packId` as a component input. `core/utils/routes.util.ts` builds these URLs.
@@ -154,6 +155,12 @@ The review system prompt is built in [`core/services/bedrock.service.ts`](../fro
 - **Ordering rules:** alternatives in original order, correct/incorrect in ascending letter order
 
 ## Study Notes
+
+**Where a note shows up (`Note.scope`).** A note is not owned by one certification: its scope combines `all` (every certification), `providers` (every certification of a provider, from `Pack.provider`) and `packIds` (specific certifications), and it shows in a certification when any part matches (`core/utils/note-scope.util.ts`). A new note always gets one (inside a certification it starts with that certification, on the All notes page with `all`), and the data Lambda refuses a new note without one. A note with no usable association (no scope, an empty one, the legacy `packId` only, or only links to deleted certifications) behaves as `all` and is flagged: a "No association" badge in lists and an alert in the editor until a scope is saved. The editor edits the scope with `note-scope-editor.component.ts`; opened inside a certification, the scope always keeps covering it (`keepCovering`), so a note cannot be taken out of the certification it is open in. `note-scope-badges.component.ts` shows the scope read-only.
+
+**One page, two contexts.** `NotesPageComponent` serves `/exam/:packId/notes` (the notes shown in that certification, `NotesService.notes`) and `/notes` (every note; title, filters and links switch on whether `packId` is set). The editor gets the certification it is open in (`contextPack`, null on `/notes`): inside a certification it cannot delete a note shared with all or a provider (that is done from All notes), and the copilot describes that certification, or on `/notes` the first certification the scope names.
+
+**Deleting a certification.** What happens to its notes is a user setting (`AppSettings.noteDeletion`, Settings, "When a certification is deleted"): by default every note is kept and only loses the link; with "delete the notes that belong only to that certification" those go; with "also delete notes linked to other certifications" shared ones go too, either only when none of their other certifications still exists or always. Notes shared with all or a provider are never deleted this way. The data Lambda applies the rules from the stored settings (`_plan_note_deletion`), `planPackDeletion` mirrors them for the confirmation summary and the local copy, and both have tests for the same cases.
 
 The notes list (`notes-page.component.ts`) filters by search text and tag and sorts through `note-sort-menu.component.ts`: last modified, date created, title (locale-aware, ignoring case and accents) or word count, ascending or descending (`sortNotes` in `core/models/note.model.ts`). The choice is saved in `AppSettings.noteSort` (default last modified, newest first, the order before sorting existed). A toggle beside it shows the list as cards (default) or as a table (title with excerpt, tags, words, created, modified; tags and created are hidden on a narrow phone, and the table scrolls sideways if needed); that choice is saved in `AppSettings.noteListView`. Both settings sync with the rest of the user's settings, so they follow the user across browsers.
 

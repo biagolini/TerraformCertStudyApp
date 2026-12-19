@@ -96,7 +96,7 @@ backend/
   environments/production/  Module instantiation + backend config
 frontend/                 Angular 21 SPA
   src/app/core/            Models, services (auth/storage/bedrock/etc.), guards, utils
-  src/app/features/        Global pages: home, profile, settings, costs, backup, login.
+  src/app/features/        Global pages: home, profile, settings, costs, backup, notes (/notes), login.
                             Certification workspace (/exam/:packId, workspace/)
                             tabs: banks, questions, import-exam, import-review,
                             quiz, performance, notes, transcripts, chat, export.

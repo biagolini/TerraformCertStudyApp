@@ -15,7 +15,7 @@ Questions are the largest, most structured, and most actively-evolving entity (t
 | `USER#{sub}` | `PACK#{id}` | `Pack`, i.e. a **certification** (name, code, provider, level, domains, timing, pass mark, catalog id, color, export intros) — see `frontend/src/app/core/models/pack.model.ts` |
 | `USER#{sub}` | `BANK#{id}` | `QuestionBank`, one practice exam of the certification (packId, author, version, sourceUrl, description; no separate name) — see `frontend/src/app/core/models/bank.model.ts` |
 | `USER#{sub}` | `AUTHOR#{id}` | `BankAuthor`, who writes question banks (name, url, notes), shared by every certification. Banks keep the author's name as text; renaming or deleting an author rewrites those banks — see `frontend/src/app/core/models/author.model.ts` |
-| `USER#{sub}` | `NOTE#{id}` | `Note` metadata (packId, title, tags, excerpt, wordCount); the body is in S3 (below) — see `frontend/src/app/core/models/note.model.ts` |
+| `USER#{sub}` | `NOTE#{id}` | `Note` metadata (scope, title, tags, excerpt, wordCount); the body is in S3 (below). `scope` is `{ all, providers, packIds }` (where the note shows up); notes saved before it existed carry a `packId` instead, which the app ignores and drops on the next scope write — see `frontend/src/app/core/models/note.model.ts` |
 | `USER#{sub}` | `SCRIPT#{id}` | `Script` (transcript summary, with `packId`) — see `frontend/src/app/core/models/script.model.ts` |
 | `USER#{sub}` | `CHAT#{id}` | `ChatSession` (messages + summary, with `packId`) — see `frontend/src/app/core/models/chat.model.ts` |
 | `USER#{sub}` | `IMPORTJOB#{id}` | Bulk exam-import job status (below) |
