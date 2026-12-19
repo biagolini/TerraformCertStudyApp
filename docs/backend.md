@@ -133,7 +133,7 @@ Four single-table-design tables, all partitioned per user (`pk = USER#{sub}`): a
 |------|-------------|
 | Lambda converse | `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` on foundation-models + inference-profiles |
 | Lambda review | `bedrock-agentcore:InvokeAgentRuntime` on the review agent's Runtime |
-| Lambda data | DynamoDB CRUD + `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles` + S3 `PutObject` on `uploads/*`, `GetObject`/`PutObject`/`DeleteObject` on `images/*` and `notes/*`, `ListBucket` limited to `uploads/`, `scratch/`, `notes/` (assets bucket) + `states:StartExecution` on both `study-import-exam` and `study-import-exam-explain` + `lambda:InvokeFunction` on `import-extract` (per-question re-extract) |
+| Lambda data | DynamoDB CRUD (`UpdateItem` only for question corrections) + `bedrock:ListFoundationModels`, `bedrock:ListInferenceProfiles` + S3 `PutObject` on `uploads/*`, `GetObject`/`PutObject`/`DeleteObject` on `images/*` and `notes/*`, `ListBucket` limited to `uploads/`, `scratch/`, `notes/` (assets bucket) + `states:StartExecution` on both `study-import-exam` and `study-import-exam-explain` + `lambda:InvokeFunction` on `import-extract` (per-question re-extract) |
 | Lambda import-preprocess | S3 `GetObject` on `uploads/*`, `PutObject` on `scratch/*`; DynamoDB `GetItem`/`PutItem` on the general table |
 | Lambda import-extract | S3 `GetObject` on `scratch/*`, `PutObject` on `images/*`; DynamoDB `UpdateItem` (general table) + `GetItem`/`PutItem` (import-drafts table); `bedrock:InvokeModel` |
 | Lambda import-explain | DynamoDB `GetItem`/`UpdateItem` (general + import-drafts tables), `PutItem` (questions table); `bedrock-agentcore:InvokeAgentRuntime` on the review agent's Runtime |

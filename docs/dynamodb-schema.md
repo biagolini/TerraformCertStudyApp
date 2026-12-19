@@ -10,7 +10,7 @@ Questions are the largest, most structured, and most actively-evolving entity (t
 
 | pk | sk | `data` payload |
 |----|----|-----------------|
-| `USER#{sub}` | `SETTINGS` | `AppSettings` (theme, models, activePackId, languages, review/quiz defaults, workspace tab order) |
+| `USER#{sub}` | `SETTINGS` | `AppSettings` (theme, models, activePackId, languages, review/quiz defaults, workspace tab order, `noteDeletion`: what deleting a certification does to its notes, read by the data Lambda) |
 | `USER#{sub}` | `PROFILE` | `StudentProfile` (identity, interests, per-certification track status, accommodation default) — see `frontend/src/app/core/models/profile.model.ts` |
 | `USER#{sub}` | `PACK#{id}` | `Pack`, i.e. a **certification** (name, code, provider, level, domains, timing, pass mark, catalog id, color, export intros) — see `frontend/src/app/core/models/pack.model.ts` |
 | `USER#{sub}` | `BANK#{id}` | `QuestionBank`, one practice exam of the certification (packId, author, version, sourceUrl, description; no separate name) — see `frontend/src/app/core/models/bank.model.ts` |
@@ -221,6 +221,8 @@ export interface QuizAttemptAnswer {
   timeSpentSeconds: number;
   markedForReview: boolean;
   tutor?: { role: 'user' | 'assistant'; content: string; at: number }[]; // AI tutor Q&A about this question
+  scoreOverride?: 'correct' | 'incorrect' | 'unanswered'; // set when the question was fixed with "Suggest
+                        // correction" during the attempt; wins over grading by letters
 }
 
 export interface QuizAttempt {
