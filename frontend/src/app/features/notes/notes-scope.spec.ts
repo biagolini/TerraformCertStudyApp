@@ -33,6 +33,7 @@ const NOTES = [
   note('all', 'Note for all', { all: true }),
   note('orphan', 'Orphan note'),
   note('azure', 'Azure only note', { packIds: ['p2'] }),
+  note('redundant', 'AWS plus its exam', { providers: ['aws'], packIds: ['p1'] }),
 ];
 
 function seed(): void {
@@ -138,6 +139,42 @@ describe('notes page with note scopes', () => {
     expect(text(f)).not.toContain('This note has no association');
   });
 
+  it('badges show only the highest level: a provider hides its own certifications', async () => {
+    const f = await render({});
+    const card = [...(f.nativeElement as HTMLElement).querySelectorAll('.note-card')].find((c) => c.textContent?.includes('AWS plus its exam'))!;
+    const chips = [...card.querySelectorAll('app-note-scope-badges .ui-chip')].map((c) => c.textContent?.trim());
+    expect(chips).toEqual(['AWS']);
+  });
+
+  it('the editor disables what a higher level covers and saves the scope without it', async () => {
+    const f = await render({ noteId: 'redundant' });
+    button(f, 'Edit')!.click();
+    f.detectChanges();
+    const chip = (label: string) =>
+      [...(f.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('app-note-scope-editor .ui-chip')].find((b) => b.textContent?.trim() === label)!;
+    expect(chip('AWS-ONE').disabled).toBe(true);
+    expect(chip('AWS-ONE').classList).toContain('active');
+    expect(chip('AZ-ONE').disabled).toBe(false);
+
+    // "All" covers every provider and certification.
+    (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('app-note-scope-editor .ui-switch')!.click();
+    f.detectChanges();
+    expect(chip('Microsoft Azure').disabled).toBe(true);
+    expect(chip('AZ-ONE').disabled).toBe(true);
+    (f.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('app-note-scope-editor .ui-switch')!.click();
+    f.detectChanges();
+
+    // Saving cleans up the redundant certification the note had stored.
+    const title = (f.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input.title-input')!;
+    title.value = 'AWS plus its exam (edited)';
+    title.dispatchEvent(new Event('input'));
+    f.detectChanges();
+    button(f, 'Save')!.click();
+    await f.whenStable();
+    const stored = TestBed.inject(StorageService).getNotes().find((n) => n.id === 'redundant')!;
+    expect(stored.scope).toEqual({ all: false, providers: ['aws'], packIds: [] });
+  });
+
   it('a new note made on the All notes page starts shared with all certifications', async () => {
     const f = await render({});
     button(f, 'New note')!.click();
@@ -175,7 +212,7 @@ describe('NotesService scope rules', () => {
   });
 
   it('counts shared notes in every certification they show in', () => {
-    expect(notes.countFor(awsPack)).toBe(4);
+    expect(notes.countFor(awsPack)).toBe(5);
     expect(notes.countFor(azPack)).toBe(3);
   });
 });

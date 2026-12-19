@@ -50,6 +50,23 @@ export function resolveScope(note: Pick<Note, 'scope'>, existingPackIds: Readonl
   return { all: scope.all || missing, providers: scope.providers, packIds, missing };
 }
 
+/**
+ * The scope with nothing a higher level already covers: with `all` on, the
+ * providers and certifications are dropped; a certification whose provider is
+ * listed is dropped too. Where the note shows up does not change. Used for
+ * what the user sees (badges) and for what the editor saves; a stored scope
+ * may still hold redundant entries (older notes), and they are harmless.
+ */
+export function simplifyScope(scope: NoteScope, packs: readonly Pick<Pack, 'id' | 'provider'>[]): NoteScope {
+  if (scope.all) return { all: true, providers: [], packIds: [] };
+  const providerOf = new Map(packs.map((p) => [p.id, p.provider]));
+  const packIds = scope.packIds.filter((id) => {
+    const provider = providerOf.get(id);
+    return !provider || !scope.providers.includes(provider);
+  });
+  return { all: false, providers: [...scope.providers], packIds };
+}
+
 /** Whether a resolved scope covers one certification. */
 export function scopeCoversPack(scope: Pick<ResolvedScope, 'all' | 'providers' | 'packIds'>, pack: Pick<Pack, 'id' | 'provider'>): boolean {
   return scope.all || (!!pack.provider && scope.providers.includes(pack.provider)) || scope.packIds.includes(pack.id);

@@ -19,7 +19,7 @@ import { FormsModule } from '@angular/forms';
 import { Note, NoteScope, countWords } from '../../core/models/note.model';
 import { Pack } from '../../core/models/pack.model';
 import { PacksService } from '../../core/services/packs.service';
-import { canDeleteInPack, emptyScope, hasAssociation, normalizeScope, resolveScope, scopeForPack } from '../../core/utils/note-scope.util';
+import { canDeleteInPack, emptyScope, hasAssociation, normalizeScope, resolveScope, scopeForPack, simplifyScope } from '../../core/utils/note-scope.util';
 import { NoteScopeEditorComponent, keepCovering } from './note-scope-editor.component';
 import { NoteScopeBadgesComponent } from './note-scope-badges.component';
 import { NotesService } from '../../core/services/notes.service';
@@ -1211,7 +1211,8 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     const ctx = this.contextPack();
     let draft: NoteScope = stored ? { ...stored, packIds: stored.packIds.filter((id) => existing.has(id)) } : emptyScope();
     if (!hasAssociation(draft)) draft = ctx ? scopeForPack(ctx.id) : emptyScope();
-    draft = keepCovering(draft, ctx);
+    // Shown without what a higher level already covers (an older note may store AWS and an AWS exam).
+    draft = simplifyScope(keepCovering(draft, ctx), this.packs.packs());
     this.scopeDraft.set(draft);
     this.savedScope.set(scopeKey(draft));
   }
@@ -1221,8 +1222,10 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
     const id = this.note().id;
     const before = this.saved();
     const next = { title: this.title(), tags: this.tagsText(), body: this.body() };
-    const scope = this.scopeDraft();
-    const scopeChanged = scopeKey(scope) !== this.savedScope();
+    // Saved without redundant entries, so the stored scope matches what the editor showed.
+    const scope = simplifyScope(this.scopeDraft(), this.packs.packs());
+    const stored = normalizeScope(this.note().scope);
+    const scopeChanged = scopeKey(scope) !== this.savedScope() || !stored || scopeKey(scope) !== scopeKey(stored);
     // Every note keeps at least one association. An unassociated note may
     // still be saved without one (it stays flagged); one that has an
     // association cannot lose all of them.

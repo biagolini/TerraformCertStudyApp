@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Note, NoteScope } from '../models/note.model';
 import { DEFAULT_NOTE_DELETION, NoteDeletionSettings } from '../models/settings.model';
-import { canDeleteInPack, hasAssociation, noteInPack, normalizeScope, planPackDeletion, resolveScope, withoutPack } from './note-scope.util';
+import { canDeleteInPack, hasAssociation, noteInPack, normalizeScope, planPackDeletion, resolveScope, simplifyScope, withoutPack } from './note-scope.util';
 
 const aws1 = { id: 'aws1', provider: 'aws' as const };
 const aws2 = { id: 'aws2', provider: 'aws' as const };
@@ -51,6 +51,29 @@ describe('note scope', () => {
 
   it('withoutPack removes one certification and keeps the rest', () => {
     expect(withoutPack({ all: false, providers: ['aws'], packIds: ['aws1', 'aws2'] }, 'aws1')).toEqual({ all: false, providers: ['aws'], packIds: ['aws2'] });
+  });
+});
+
+describe('simplifyScope', () => {
+  const packs = [aws1, aws2, az1, plain];
+
+  it('drops everything under "all"', () => {
+    expect(simplifyScope({ all: true, providers: ['aws'], packIds: ['az1'] }, packs)).toEqual({ all: true, providers: [], packIds: [] });
+  });
+
+  it('drops certifications of a listed provider and keeps the others', () => {
+    expect(simplifyScope({ all: false, providers: ['aws'], packIds: ['aws1', 'az1', 'plain', 'gone'] }, packs)).toEqual({
+      all: false,
+      providers: ['aws'],
+      packIds: ['az1', 'plain', 'gone'],
+    });
+  });
+
+  it('never changes where the note shows up', () => {
+    const scope = { all: false, providers: ['aws' as const], packIds: ['aws1', 'az1'] };
+    for (const p of packs) {
+      expect(noteInPack({ scope: simplifyScope(scope, packs) }, p, existing)).toBe(noteInPack({ scope }, p, existing));
+    }
   });
 });
 

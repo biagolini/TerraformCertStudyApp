@@ -1378,4 +1378,6 @@ export const EN: Record<string, string> = {
   'settings.noteDeletionBroadNever': 'Notes shared with all certifications or with a provider are never deleted this way.',
   'certDialog.deleteNotesSummary': 'Notes: {{deleted}} will be deleted and {{kept}} kept without this certification (see Settings).',
   'certDialog.deleteNotesOrphaned': '{{count}} kept note(s) will have no association left; they will show in every certification until you choose one.',
+  'notes.scopeCoveredByAll': 'Included: the note is in all certifications.',
+  'notes.scopeCoveredByProvider': 'Included: the note is in every {{provider}} certification.',
 };

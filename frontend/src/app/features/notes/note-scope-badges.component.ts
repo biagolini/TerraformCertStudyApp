@@ -3,7 +3,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import { Note } from '../../core/models/note.model';
 import { PacksService } from '../../core/services/packs.service';
 import { NotesService } from '../../core/services/notes.service';
-import { resolveScope } from '../../core/utils/note-scope.util';
+import { resolveScope, simplifyScope } from '../../core/utils/note-scope.util';
 import { IconComponent } from '../../shared/components/icon.component';
 
 /** Read-only chips that say where a note shows up; an unassociated note gets a warning chip instead. */
@@ -38,7 +38,11 @@ export class NoteScopeBadgesComponent {
 
   readonly note = input.required<Pick<Note, 'scope'>>();
 
-  protected readonly resolved = computed(() => resolveScope(this.note(), this.notes.packIds()));
+  /** Only the highest level is shown: "All" hides everything else, a provider hides its own certifications. */
+  protected readonly resolved = computed(() => {
+    const r = resolveScope(this.note(), this.notes.packIds());
+    return r.missing ? r : { ...r, ...simplifyScope(r, this.packs.packs()) };
+  });
   protected readonly packLabels = computed(() => {
     const byId = new Map(this.packs.packs().map((p) => [p.id, p.code || p.name]));
     return this.resolved().packIds.map((id) => byId.get(id) ?? id);

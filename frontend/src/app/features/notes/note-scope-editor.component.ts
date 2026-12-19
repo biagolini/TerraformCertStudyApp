@@ -35,16 +35,26 @@ import { IconComponent } from '../../shared/components/icon.component';
       </label>
       <p class="ui-faint hint">{{ i18n.t('notes.scopeAllHint') }}</p>
 
-      <div class="group" [class.dim]="scope().all">
+      <!-- Whatever a higher level already covers is shown as included and cannot be toggled:
+           "All" covers every provider and certification, a provider covers its own certifications. -->
+      <div class="group">
         <span class="group-label">{{ i18n.t('notes.scopeProviders') }}</span>
         <div class="ui-chip-row">
           @for (p of providers; track p) {
-            <button type="button" class="ui-chip" [class.active]="scope().providers.includes(p)" [attr.aria-pressed]="scope().providers.includes(p)" [disabled]="scope().all" (click)="toggleProvider(p)">{{ i18n.t('provider.' + p) }}</button>
+            <button
+              type="button"
+              class="ui-chip"
+              [class.active]="scope().all || scope().providers.includes(p)"
+              [attr.aria-pressed]="scope().all || scope().providers.includes(p)"
+              [disabled]="scope().all"
+              [title]="scope().all ? i18n.t('notes.scopeCoveredByAll') : ''"
+              (click)="toggleProvider(p)"
+            >{{ i18n.t('provider.' + p) }}</button>
           }
         </div>
       </div>
 
-      <div class="group" [class.dim]="scope().all">
+      <div class="group">
         <span class="group-label">{{ i18n.t('notes.scopeCertifications') }}</span>
         @if (packs().length === 0) {
           <p class="ui-faint hint">{{ i18n.t('notes.scopeNoCertifications') }}</p>
@@ -54,10 +64,10 @@ import { IconComponent } from '../../shared/components/icon.component';
               <button
                 type="button"
                 class="ui-chip"
-                [class.active]="scope().packIds.includes(p.id)"
-                [attr.aria-pressed]="scope().packIds.includes(p.id)"
-                [disabled]="scope().all || isLocked(p)"
-                [title]="isLocked(p) ? i18n.t('notes.scopeLockedHint') : ''"
+                [class.active]="coveredBy(p) !== null || scope().packIds.includes(p.id)"
+                [attr.aria-pressed]="coveredBy(p) !== null || scope().packIds.includes(p.id)"
+                [disabled]="coveredBy(p) !== null || isLocked(p)"
+                [title]="packTitle(p)"
                 (click)="togglePack(p.id)"
               >
                 @if (isLocked(p)) {
@@ -85,7 +95,7 @@ import { IconComponent } from '../../shared/components/icon.component';
       .switch-row { display: flex; align-items: center; gap: var(--space-sm); font-size: var(--font-size-sm); color: var(--text-secondary); }
       .hint { margin: 0; font-size: var(--font-size-sm); }
       .group { display: flex; flex-direction: column; gap: var(--space-xs); }
-      .group.dim { opacity: 0.55; }
+      .ui-chip:disabled { opacity: 0.55; cursor: not-allowed; }
       .group-label { font-size: var(--font-size-sm); font-weight: 600; color: var(--text-secondary); }
       .ui-chip { display: inline-flex; align-items: center; gap: 4px; }
       .error { margin: 0; color: var(--color-red); font-size: var(--font-size-sm); font-weight: 600; }
@@ -105,6 +115,20 @@ export class NoteScopeEditorComponent {
 
   protected packLabel(p: Pack): string {
     return p.code || p.name;
+  }
+
+  /** What already includes this certification: 'all', its provider, or null. */
+  protected coveredBy(p: Pack): 'all' | ProviderCategory | null {
+    const s = this.scope();
+    if (s.all) return 'all';
+    return p.provider && s.providers.includes(p.provider) ? p.provider : null;
+  }
+
+  protected packTitle(p: Pack): string {
+    const by = this.coveredBy(p);
+    if (by === 'all') return this.i18n.t('notes.scopeCoveredByAll');
+    if (by) return this.i18n.t('notes.scopeCoveredByProvider', { provider: this.i18n.t('provider.' + by) });
+    return this.isLocked(p) ? this.i18n.t('notes.scopeLockedHint') : '';
   }
 
   /** The open certification's own chip cannot be turned off while nothing else covers it. */

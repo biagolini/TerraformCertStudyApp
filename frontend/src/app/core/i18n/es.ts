@@ -1376,4 +1376,6 @@ export const ES: Record<string, string> = {
   'settings.noteDeletionBroadNever': 'Las notas compartidas con todas las certificaciones o con un proveedor nunca se eliminan por aquí.',
   'certDialog.deleteNotesSummary': 'Notas: se eliminarán {{deleted}} y se conservarán {{kept}} sin esta certificación (ver Ajustes).',
   'certDialog.deleteNotesOrphaned': '{{count}} nota(s) conservada(s) quedarán sin asociación; se mostrarán en todas las certificaciones hasta que elijas una.',
+  'notes.scopeCoveredByAll': 'Incluida: la nota está en todas las certificaciones.',
+  'notes.scopeCoveredByProvider': 'Incluida: la nota está en todas las certificaciones de {{provider}}.',
 };
