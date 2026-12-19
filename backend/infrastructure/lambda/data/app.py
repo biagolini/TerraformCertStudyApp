@@ -472,6 +472,95 @@ def _note_exists(pk, note_id):
     )
 
 
+# Note scope: which certifications a note shows in. Mirrors
+# frontend/src/app/core/utils/note-scope.util.ts; keep the two in step.
+NOTE_PROVIDERS = {"aws", "azure", "gcp", "kubernetes", "terraform", "linux", "mongodb", "anthropic", "other"}
+
+
+def _note_scope_parts(data):
+    """(all, providers, packIds) of a stored note, dropping anything malformed.
+
+    A note without a usable scope (none, empty, or the legacy `packId` only)
+    comes back empty, which the app treats as "shown everywhere" and flags.
+    """
+    raw = data.get("scope") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return False, [], []
+    providers = raw.get("providers") if isinstance(raw.get("providers"), list) else []
+    pack_ids = raw.get("packIds") if isinstance(raw.get("packIds"), list) else []
+    return (
+        raw.get("all") is True,
+        list(dict.fromkeys(p for p in providers if p in NOTE_PROVIDERS)),
+        list(dict.fromkeys(i for i in pack_ids if isinstance(i, str) and i)),
+    )
+
+
+def _validate_note_scope(raw):
+    """Error message for a malformed scope, else None. Shape only: an empty
+    scope is allowed on an existing note (a certification delete can leave
+    one), never on a new one (put_note checks that)."""
+    if not isinstance(raw, dict):
+        return "scope must be an object"
+    if not isinstance(raw.get("all"), bool):
+        return "scope.all must be a boolean"
+    providers, pack_ids = raw.get("providers"), raw.get("packIds")
+    if not isinstance(providers, list) or any(p not in NOTE_PROVIDERS for p in providers):
+        return "scope.providers must be a list of known providers"
+    if not isinstance(pack_ids, list) or any(not isinstance(i, str) or not SAFE_KEY_SEGMENT_RE.fullmatch(i) for i in pack_ids):
+        return "scope.packIds must be a list of certification ids"
+    return None
+
+
+def _note_deletion_settings(pk):
+    """The user's choice for notes when a certification is deleted. Read from
+    the stored settings, never from the request. Anything missing or
+    unexpected means the default: keep every note."""
+    item = table.get_item(Key={"pk": pk, "sk": "SETTINGS"}).get("Item")
+    settings = {}
+    if item:
+        try:
+            settings = json.loads(item["data"]) if isinstance(item.get("data"), str) else (item.get("data") or {})
+        except ValueError:
+            settings = {}
+    raw = settings.get("noteDeletion") if isinstance(settings, dict) else None
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "deleteWithPack": raw.get("deleteWithPack") is True,
+        "includeShared": raw.get("includeShared") is True,
+        "sharedMode": "always" if raw.get("sharedMode") == "always" else "unused",
+    }
+
+
+def _plan_note_deletion(notes, pack_id, existing_pack_ids, settings):
+    """Splits the notes linked to `pack_id` into (delete, unlink) lists of note ids.
+
+    Same rules as planPackDeletion in the frontend: notes shared with all
+    certifications or a provider are only unlinked; a note linked only to
+    this certification is deleted when deleteWithPack is on; a note also
+    linked to other certifications is deleted only with includeShared, always
+    or (sharedMode "unused") when none of its other certifications exists.
+    `existing_pack_ids` includes the certification being deleted.
+    """
+    delete, unlink = [], []
+    for note_id, data in notes:
+        all_, providers, pack_ids = _note_scope_parts(data)
+        if pack_id not in pack_ids:
+            continue
+        if all_ or providers:
+            unlink.append(note_id)
+            continue
+        others = [i for i in pack_ids if i != pack_id]
+        others_alive = any(i in existing_pack_ids for i in others)
+        remove = False
+        if settings["deleteWithPack"]:
+            if not others:
+                remove = True
+            elif settings["includeShared"]:
+                remove = settings["sharedMode"] == "always" or not others_alive
+        (delete if remove else unlink).append(note_id)
+    return delete, unlink
+
+
 @app.route("/data/notes/<item_id>", methods=["PUT"])
 def put_note(item_id):
     pk = _user_pk()
@@ -481,8 +570,17 @@ def put_note(item_id):
         return _error("Invalid note id", 400)
     data = request.get_json(force=True) or {}
     data["id"] = item_id
-    if not data.get("packId"):
-        return _error("packId is required", 400)
+    if "scope" in data:
+        problem = _validate_note_scope(data["scope"])
+        if problem:
+            return _error(problem, 400)
+        # One source of truth: the legacy single-certification link goes once a scope exists.
+        data.pop("packId", None)
+    all_, providers, pack_ids = _note_scope_parts(data)
+    if not (all_ or providers or pack_ids) and not _note_exists(pk, item_id):
+        # Every new note must say where it belongs. An existing note may be
+        # left without one by a certification delete; the app flags it.
+        return _error("A new note needs a scope with at least one association", 400)
     table.put_item(Item={"pk": pk, "sk": f"NOTE#{item_id}", "data": json.dumps(data)})
     return _json({"ok": True})
 
@@ -779,23 +877,57 @@ def delete_pack(item_id):
             ExclusiveStartKey=resp["LastEvaluatedKey"],
         )
 
-    # Banks, notes, transcripts and chats scoped to this pack. Notes also own
-    # an S3 prefix (document + images).
+    # Banks, transcripts and chats scoped to this pack go with it. Notes are
+    # decided by their scope and the user's settings (see _plan_note_deletion):
+    # deleted ones also lose their S3 prefix (document, versions, images), kept
+    # ones only lose the link to this certification.
+    note_rows, existing_pack_ids = [], set()
     resp = table.query(KeyConditionExpression=Key("pk").eq(pk))
     while True:
         for item in resp.get("Items", []):
             sk = item["sk"]
+            if sk.startswith("PACK#"):
+                existing_pack_ids.add(sk.removeprefix("PACK#"))
+                continue
             if not sk.startswith(("BANK#", "NOTE#", "SCRIPT#", "CHAT#")):
                 continue
             data = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
+            if sk.startswith("NOTE#"):
+                note_rows.append((sk.removeprefix("NOTE#"), data, item["data"]))
+                continue
             if data.get("packId") != item_id:
                 continue
-            if sk.startswith("NOTE#"):
-                _delete_s3_prefix(f"notes/{sub}/{sk.removeprefix('NOTE#')}/")
             table.delete_item(Key={"pk": pk, "sk": sk})
         if "LastEvaluatedKey" not in resp:
             break
         resp = table.query(KeyConditionExpression=Key("pk").eq(pk), ExclusiveStartKey=resp["LastEvaluatedKey"])
+
+    existing_pack_ids.add(item_id)
+    delete_ids, unlink_ids = _plan_note_deletion(
+        [(note_id, data) for note_id, data, _ in note_rows], item_id, existing_pack_ids, _note_deletion_settings(pk)
+    )
+    by_id = {note_id: (data, raw) for note_id, data, raw in note_rows}
+    for note_id in delete_ids:
+        _delete_s3_prefix(f"notes/{sub}/{note_id}/")
+        table.delete_item(Key={"pk": pk, "sk": f"NOTE#{note_id}"})
+    for note_id in unlink_ids:
+        data, raw = by_id[note_id]
+        scope = dict(data["scope"])
+        scope["packIds"] = [i for i in scope.get("packIds", []) if i != item_id]
+        try:
+            # Only if the note is still what was read, so an edit made meanwhile is never overwritten.
+            table.put_item(
+                Item={"pk": pk, "sk": f"NOTE#{note_id}", "data": json.dumps({**data, "scope": scope})},
+                ConditionExpression="#d = :old",
+                ExpressionAttributeNames={"#d": "data"},
+                ExpressionAttributeValues={":old": raw},
+            )
+        except ClientError as err:
+            if err.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            # The note changed while the certification was being deleted. It
+            # keeps a link to a certification that no longer exists, which the
+            # app ignores (and flags if nothing else is left).
 
     # Quiz attempt history for this pack — no longer actionable once the
     # pack (and its questions) are gone.
