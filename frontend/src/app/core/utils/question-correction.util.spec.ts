@@ -1,5 +1,5 @@
 import { Question } from '../models/question.model';
-import { CORRECTION_INSTRUCTION, buildCorrectionText, diffQuestions, stripCodeFence, validateCorrection } from './question-correction.util';
+import { CORRECTION_FIELDS_GUIDE, CORRECTION_IMAGE_RULE, CORRECTION_INSTRUCTION, CORRECTION_PREAMBLE, buildCorrectionText, diffQuestions, stripCodeFence, validateCorrection } from './question-correction.util';
 
 function question(): Question {
   return {
@@ -20,19 +20,27 @@ function edited(change: (q: Question) => void): string {
 
 describe('question correction', () => {
   describe('buildCorrectionText', () => {
-    it('starts with the instruction, then the description, then the full JSON', () => {
+    it('starts with the preamble, then the description, then the full JSON', () => {
       const text = buildCorrectionText(question(), '  the stem is wrong ');
-      const [instruction, description, ...json] = text.split('\n\n');
-      expect(instruction).toBe(CORRECTION_INSTRUCTION);
-      expect(description).toBe('Problemas identificados: the stem is wrong');
-      expect(JSON.parse(json.join('\n\n'))).toEqual(question());
-      expect(json.join('\n\n')).toContain('\n  "id": "q1"');
+      expect(text.startsWith(CORRECTION_PREAMBLE + '\n\nIdentified problems: the stem is wrong\n\nQuestion:\n\n{')).toBe(true);
+      const json = text.slice(text.indexOf('Question:\n\n') + 'Question:\n\n'.length);
+      expect(JSON.parse(json)).toEqual(question());
+      expect(json).toContain('\n  "id": "q1"');
+    });
+
+    it('explains the fields and the image rule before the question data', () => {
+      const text = buildCorrectionText(question(), '');
+      expect(text.startsWith(CORRECTION_INSTRUCTION)).toBe(true);
+      expect(text.indexOf(CORRECTION_IMAGE_RULE)).toBeGreaterThan(-1);
+      expect(text.indexOf(CORRECTION_FIELDS_GUIDE)).toBeGreaterThan(text.indexOf(CORRECTION_IMAGE_RULE));
+      expect(text.indexOf('"id": "q1"')).toBeGreaterThan(text.indexOf(CORRECTION_FIELDS_GUIDE));
+      expect(CORRECTION_IMAGE_RULE).toContain('end of the generalComment field');
     });
 
     it('omits the description line when it is blank', () => {
       const text = buildCorrectionText(question(), '   ');
-      expect(text).not.toContain('Problemas identificados');
-      expect(text.startsWith(CORRECTION_INSTRUCTION + '\n\n{')).toBe(true);
+      expect(text).not.toContain('Identified problems');
+      expect(text.startsWith(CORRECTION_PREAMBLE + '\n\nQuestion:\n\n{')).toBe(true);
     });
   });
 

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Question } from '../../core/models/question.model';
 import { QuestionsService } from '../../core/services/questions.service';
 import { QuizService } from '../../core/services/quiz.service';
-import { CORRECTION_INSTRUCTION } from '../../core/utils/question-correction.util';
+import { CORRECTION_INSTRUCTION, CORRECTION_PREAMBLE } from '../../core/utils/question-correction.util';
 import { QuestionCorrectionComponent } from './question-correction.component';
 
 const stored: Question = {
@@ -74,7 +74,7 @@ describe('QuestionCorrectionComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const copied: string = writeText.mock.calls[0][0];
-    expect(copied.startsWith(`${CORRECTION_INSTRUCTION}\n\nProblemas identificados: Alternative B is wrong\n\n{`)).toBe(true);
+    expect(copied.startsWith(`${CORRECTION_PREAMBLE}\n\nIdentified problems: Alternative B is wrong\n\nQuestion:\n\n{`)).toBe(true);
     expect(JSON.parse(copied.slice(copied.indexOf('{')))).toEqual(stored);
     expect(root.textContent).toContain('Copied');
   });
