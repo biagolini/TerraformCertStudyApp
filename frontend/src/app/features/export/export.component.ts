@@ -29,6 +29,7 @@ import { BankPickerComponent, everyBankSelected } from '../../shared/components/
 import { IconComponent } from '../../shared/components/icon.component';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { attemptBankLabel } from '../../core/utils/attempt-bank-label.util';
+import { describeAnswerResult } from '../../core/utils/answer-result.util';
 
 type BankQuestionFilter = ExportBankFilter;
 
@@ -572,10 +573,6 @@ export class ExportComponent {
     );
     return lines.length ? { label: this.i18n.t('exportPage.sourceAttempts'), lines } : undefined;
   });
-  /** Bank label by attempt id, used to attribute each exported answer. */
-  private readonly attemptLabelById = computed(
-    () => new Map(this.selectedAttemptRows().map((r) => [r.attempt.id, this.banksOf(r.attempt)])),
-  );
   protected readonly allBanksSelected = computed(() => everyBankSelected(this.banks.banks(), this.selectedBanks()));
   protected readonly allAttemptsSelected = computed(
     () => this.attempts().length > 0 && this.attempts().every((a) => this.selectedAttempts().has(a.id)),
@@ -931,22 +928,13 @@ export class ExportComponent {
     return domains.length + extra.indexOf(domain) + 1;
   }
 
-  /** "#### My answers" block per question: one line per attempt it appeared in. */
+  /** "#### Student performance" block per question: the right answer and how the student fared in each mock exam it appeared in. */
   private answerAppendix(): Map<string, string> {
     const map = new Map<string, string>();
     for (const q of this.finalQuestions()) {
       const entry = this.entryById().get(q.id);
       if (!entry) continue;
-      const correct = correctLetters(q).join(', ') || '—';
-      const labels = this.attemptLabelById();
-      const lines = entry.answers.map((a) => {
-        const date = new Date(a.at).toISOString().slice(0, 10);
-        const source = labels.get(a.attemptId);
-        const mine = a.selected.length > 0 ? a.selected.join(', ') : '(no answer)';
-        const verdict = a.score >= 1 ? 'correct' : a.score > 0 ? `partial, ${Math.round(a.score * 100)}%` : 'incorrect';
-        return source ? `- ${date} (${source}): ${mine} — ${verdict}` : `- ${date}: ${mine} — ${verdict}`;
-      });
-      map.set(q.id, ['#### My answers:', `Correct: ${correct}`, '', ...lines].join('\n'));
+      map.set(q.id, ['#### Student performance', '', describeAnswerResult(correctLetters(q), entry.answers)].join('\n'));
     }
     return map;
   }

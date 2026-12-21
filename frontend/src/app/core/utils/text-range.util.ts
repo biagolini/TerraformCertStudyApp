@@ -66,19 +66,23 @@ function findBlock(node: Node | null): HTMLElement | null {
 
 /** Plain-text offset of a DOM position within `container`, via a text-node walk. */
 function offsetWithin(container: HTMLElement, targetNode: Node, targetOffset: number): number | null {
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-  let offset = 0;
-  let node: Node | null;
-  while ((node = walker.nextNode())) {
-    if (node === targetNode) return offset + targetOffset;
-    offset += node.textContent?.length ?? 0;
+  // Browsers often report a boundary as (element, childIndex) instead of
+  // (textNode, charOffset), e.g. after a triple-click or a drag that ends at a
+  // paragraph edge. Measuring the text from the container start to the boundary
+  // with a DOM Range handles both forms. (The old text-node walk treated any
+  // element boundary as "end of block", which highlighted to the end of the text.)
+  const total = container.textContent?.length ?? 0;
+  if (targetNode !== container && !container.contains(targetNode)) {
+    // Boundary lies outside the block: before it means 0, after it means the end.
+    const pos = container.compareDocumentPosition(targetNode);
+    if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 0;
+    if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return total;
+    return null;
   }
-  // targetNode may be an element (e.g. the container itself) rather than a text node —
-  // treat targetOffset as a child index and sum the text length of preceding children.
-  if (targetNode instanceof HTMLElement || targetNode === container) {
-    return offset;
-  }
-  return null;
+  const measure = document.createRange();
+  measure.setStart(container, 0);
+  measure.setEnd(targetNode, targetOffset);
+  return measure.toString().length;
 }
 
 /**

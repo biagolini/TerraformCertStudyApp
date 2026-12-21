@@ -1,4 +1,4 @@
-import { applyRangesToContainer } from './text-range.util';
+import { applyRangesToContainer, resolveSelectionBlock } from './text-range.util';
 
 /**
  * Reproduces (and locks in the fix for) the mobile "text from another question
@@ -64,5 +64,22 @@ describe('applyRangesToContainer DOM identity (mobile leak repro)', () => {
     const mark = container.querySelector('mark');
     expect(mark?.textContent).toBe('Highlight');
     expect(container.textContent).toBe('Highlight me please');
+  });
+});
+
+describe('resolveSelectionBlock with element boundaries', () => {
+  it('ends the range at the element boundary, not at the end of the block', () => {
+    document.body.innerHTML =
+      '<div data-block-id="b"><p>First para.</p><p>Middle para.</p><p>Last para.</p></div>';
+    const block = document.querySelector('div') as HTMLElement;
+    const ps = block.querySelectorAll('p');
+    // Triple-click on the middle paragraph: ends at (nextParagraph, 0).
+    const range = document.createRange();
+    range.setStart(ps[1].firstChild as Text, 0);
+    range.setEnd(ps[2], 0);
+    const sel = document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    expect(resolveSelectionBlock()).toEqual({ blockId: 'b', range: { start: 11, end: 23 } });
   });
 });
