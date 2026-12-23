@@ -12,6 +12,16 @@ import { AppSettings, DEFAULT_SETTINGS, resolveNoteDeletion } from '../models/se
 import { planPackDeletion, withoutPack } from '../utils/note-scope.util';
 import { environment } from '../../../environments/environment';
 
+/** `code` of the 409 the data Lambda answers when a write targets an archived certification. */
+export const PACK_ARCHIVED_CODE = 'PACK_ARCHIVED';
+
+/** True when the response is the data Lambda refusing a write to an archived certification. Reads a clone, so the caller can still read the body. */
+export async function isArchivedResponse(res: Response): Promise<boolean> {
+  if (res.status !== 409) return false;
+  const body = await res.clone().json().catch(() => null) as { code?: string } | null;
+  return body?.code === PACK_ARCHIVED_CODE;
+}
+
 interface ApiData {
   packs: Pack[];
   banks?: QuestionBank[];
@@ -35,6 +45,29 @@ export class StorageService {
   /** Sync health, surfaced by SyncStatusComponent and the Settings drawer. */
   readonly syncStatus = signal<'idle' | 'syncing' | 'error'>('idle');
   readonly lastError = signal<string | null>(null);
+  /** Epoch ms of the last write the server refused because its certification
+   * is archived; 0 = none. Drives the global "action blocked" notice. */
+  readonly archivedBlockedAt = signal(0);
+  private archivedRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Checks a response for the archived-certification refusal. When it is one,
+   * shows the notice and pulls the server copy again, so the local edit that
+   * was refused does not stay on screen as if it had been saved. */
+  async checkArchived(res: Response): Promise<boolean> {
+    if (!(await isArchivedResponse(res))) return false;
+    this.archivedBlockedAt.set(Date.now());
+    if (!this.archivedRefreshTimer) {
+      this.archivedRefreshTimer = setTimeout(() => {
+        this.archivedRefreshTimer = null;
+        void this.refresh();
+      }, 300);
+    }
+    return true;
+  }
+
+  dismissArchivedNotice(): void {
+    this.archivedBlockedAt.set(0);
+  }
   readonly lastSyncedAt = signal<number | null>(null);
 
   private _packs = signal<Pack[]>([]);
@@ -278,7 +311,9 @@ export class StorageService {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${token}`);
     if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    return fetch(`${this.apiUrl}${path}`, { ...init, headers });
+    const res = await fetch(`${this.apiUrl}${path}`, { ...init, headers });
+    await this.checkArchived(res);
+    return res;
   }
 
   /** DELETE /data/{collection}/{id}. Returns true on success. */
@@ -289,6 +324,7 @@ export class StorageService {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
+      await this.checkArchived(res);
       return res.ok;
     } catch {
       return false;
@@ -303,6 +339,7 @@ export class StorageService {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
+      await this.checkArchived(res);
       return res.ok;
     } catch {
       return false;
@@ -317,6 +354,7 @@ export class StorageService {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
+      await this.checkArchived(res);
       return res.ok;
     } catch {
       return false;
@@ -331,6 +369,7 @@ export class StorageService {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
+      await this.checkArchived(res);
       return res.ok;
     } catch {
       return false;
@@ -345,6 +384,7 @@ export class StorageService {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
+      await this.checkArchived(res);
       return res.ok;
     } catch {
       return false;
@@ -360,6 +400,7 @@ export class StorageService {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(question),
       });
+      await this.checkArchived(res);
       return res.ok;
     } catch {
       return false;
@@ -378,6 +419,7 @@ export class StorageService {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(attempt),
       });
+      await this.checkArchived(res);
       return res.ok;
     } catch {
       return false;
@@ -395,6 +437,7 @@ export class StorageService {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
+      await this.checkArchived(res);
       return res.ok;
     } catch {
       return false;
@@ -504,6 +547,9 @@ export class StorageService {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: body ? JSON.stringify(body) : undefined,
       });
+      // A refusal because the certification is archived is not a sync failure:
+      // the notice explains it and the refresh puts the server copy back.
+      if (await this.checkArchived(res)) return;
       if (!res.ok) throw new Error(`Failed to save data to the server (HTTP ${res.status}).`);
       this.syncStatus.set('idle');
       this.lastError.set(null);

@@ -1,6 +1,7 @@
 import { QuizMode, QuizScope, QuizSettings, ScoreOverride } from './quiz.model';
 import { TextRange } from '../utils/text-range.util';
 import { AlternativeSnapshot } from '../utils/alternative-shuffle.util';
+import { AnswerFeedback } from './answer-feedback.model';
 
 export type QuizAttemptStatus = 'IN_PROGRESS' | 'FINISHED';
 
@@ -44,6 +45,9 @@ export interface QuizAttemptAnswer {
   /** The student marked the question as not counting (Question.disregarded)
    * during this attempt: left out of totalScore and maxScore. */
   excluded?: boolean;
+  /** The student's own assessment (confidence, cause, export decision); see
+   * AnswerFeedback. Absent when nothing was marked and on older attempts. */
+  feedback?: AnswerFeedback;
 }
 
 export interface TutorMessage {

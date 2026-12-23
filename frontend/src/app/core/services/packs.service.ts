@@ -1,13 +1,5 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
-import {
-  CertificationLevel,
-  DEFAULT_PACK_COLOR,
-  DEFAULT_PACK_NAME,
-  Pack,
-  PackDomain,
-  ProviderCategory,
-  isAcceptablePackColor,
-} from '../models/pack.model';
+import { CertificationLevel, DEFAULT_PACK_COLOR, DEFAULT_PACK_NAME, Pack, PackDomain, ProviderCategory, isAcceptablePackColor, isArchived } from '../models/pack.model';
 import { StudyTrack, trackConfig, trackOf } from '../models/study-track.model';
 import { SettingsService } from './settings.service';
 import { StorageService } from './storage.service';
@@ -176,7 +168,8 @@ export class PacksService {
    * Throttled to once per 10 minutes so navigating between tabs doesn't rewrite the pack on every click. */
   touch(id: string): void {
     const pack = this.getById(id);
-    if (!pack) return;
+    // An archived certification is read-only on the server too.
+    if (!pack || isArchived(pack)) return;
     const now = Date.now();
     if (pack.lastStudiedAt && now - pack.lastStudiedAt < 10 * 60_000) return;
     this.persist(this.state().map((p) => (p.id === id ? { ...p, lastStudiedAt: now } : p)));
@@ -202,12 +195,29 @@ export class PacksService {
     [reordered[index], reordered[neighborIndex]] = [reordered[neighborIndex], reordered[index]];
     // Reassign sequential order to every pack, not just the two swapped, so any
     // pack still relying on the createdAt fallback gets a real order at this point.
-    const next = reordered.map((p, i) => ({ ...p, order: i }));
+    // Archived certifications keep their stored order: the server refuses any write to them.
+    const next = reordered.map((p, i) => (isArchived(p) ? p : { ...p, order: i }));
     this.persist(next);
     // A reorder click is discrete and infrequent, unlike per-keystroke edits —
     // don't leave it sitting in the 500ms debounce window, where a quick
     // reload/tab-switch to check the other device could drop it silently.
     void this.storage.flushPendingSync();
+  }
+
+  /** Archives (true) or unarchives (false) a certification. Pending edits are
+   * sent first, so none of them reaches the server after it became read-only. */
+  async setArchived(id: string, archived: boolean): Promise<void> {
+    const pack = this.getById(id);
+    if (!pack || isArchived(pack) === archived) return;
+    await this.storage.flushPendingSync();
+    this.persist(
+      this.state().map((p) => {
+        if (p.id !== id) return p;
+        const { archivedAt: _old, ...rest } = p;
+        return archived ? { ...rest, archivedAt: Date.now() } : rest;
+      }),
+    );
+    await this.storage.flushPendingSync();
   }
 
   getById(id: string): Pack | undefined {

@@ -1,4 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { isArchived } from '../../core/models/pack.model';
+import { IconComponent } from '../../shared/components/icon.component';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -22,7 +24,7 @@ import { examPath } from '../../core/utils/routes.util';
   selector: 'app-exam-workspace',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, RouterLinkActive, RouterOutlet],
+  imports: [RouterLink, RouterLinkActive, RouterOutlet, IconComponent],
   template: `
     @if (pack(); as p) {
       @if (!focusMode()) {
@@ -45,7 +47,8 @@ import { examPath } from '../../core/utils/routes.util';
                    before its options render (or after the list changes) silently shows
                    the first certification instead of the active one. -->
               <select (change)="switchTo($any($event.target).value)">
-                @for (other of packs.packs(); track other.id) {
+                <!-- Archived certifications stay out of the switcher, except the one open now. -->
+                @for (other of switcherPacks(); track other.id) {
                   <option [value]="other.id" [selected]="other.id === p.id">{{ other.name }}</option>
                 }
               </select>
@@ -78,6 +81,13 @@ import { examPath } from '../../core/utils/routes.util';
           }
         </nav>
       </section>
+      }
+      @if (archived()) {
+        <div class="archived-banner" role="status">
+          <app-icon name="lock" size="16" />
+          <span>{{ i18n.tt('archive.workspaceNotice', studyTrack()) }}</span>
+          <button type="button" class="ui-btn ui-btn-sm" [disabled]="unarchiving()" (click)="unarchive(p.id)"><app-icon name="rotate-ccw" size="14" /> {{ i18n.t('archive.unarchive') }}</button>
+        </div>
       }
       <div class="ws-body">
         <router-outlet />
@@ -198,6 +208,25 @@ import { examPath } from '../../core/utils/routes.util';
       /* Same two-column grid the older pages (questions, chat, transcripts)
          were written against: their :host is display: contents and their
          sections become the grid items. Full-width pages span both columns. */
+      .archived-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-sm);
+        margin-bottom: var(--space-md);
+        padding: var(--space-sm) var(--space-md);
+        border: 1px solid var(--color-amber);
+        border-radius: var(--radius-md);
+        background: var(--bg-elevated);
+        font-size: var(--font-size-sm);
+      }
+      .archived-banner > span {
+        flex: 1;
+        min-width: 0;
+      }
+      .archived-banner > app-icon {
+        color: var(--color-amber);
+      }
       .ws-body {
         display: grid;
         grid-template-columns: 1fr;
@@ -251,6 +280,18 @@ export class ExamWorkspaceComponent {
   readonly onImport = computed(() => /^\/exam\/[^/?#]+\/import(?:[/?#]|$)/.test(this.url()));
 
   readonly pack = computed(() => this.packs.getById(this.packId()) ?? null);
+  readonly archived = computed(() => isArchived(this.pack()));
+  readonly switcherPacks = computed(() => this.packs.packs().filter((p) => !isArchived(p) || p.id === this.packId()));
+  readonly unarchiving = signal(false);
+
+  async unarchive(id: string): Promise<void> {
+    this.unarchiving.set(true);
+    try {
+      await this.packs.setArchived(id, false);
+    } finally {
+      this.unarchiving.set(false);
+    }
+  }
   readonly questionCount = computed(() => this.questions.count());
   readonly bankCount = computed(() => this.banks.banks().length);
 

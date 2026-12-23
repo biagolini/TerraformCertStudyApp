@@ -1,4 +1,4 @@
-import { collectAttemptQuestions, exportFileName, matchesAttemptFilter, planExportFiles, sanitizeFilePrefix } from './export-plan.util';
+import { collectAttemptQuestions, exportFileName, matchesAttemptFilter, matchesFeedbackFilters, optedOut, planExportFiles, sanitizeFilePrefix } from './export-plan.util';
 import { Question } from '../models/question.model';
 import { QuizAttempt, QuizAttemptAnswer } from '../models/quiz-attempt.model';
 
@@ -155,5 +155,40 @@ describe('collectAttemptQuestions and disregarded questions', () => {
     ]);
     expect(entries.find((e) => e.questionId === 'q1')?.excluded).toBeFalsy();
     expect(entries.find((e) => e.questionId === 'q2')?.excluded).toBe(true);
+  });
+});
+
+describe('self-assessment in exports', () => {
+  it('keeps the most recent feedback, with doubt letters as in the bank, and the notes', () => {
+    const shuffled = {
+      ...answer('q1', 0),
+      selected: ['A'],
+      alternativesSnapshot: [
+        { letter: 'A', text: 'x', sourceLetter: 'C' },
+        { letter: 'B', text: 'y', sourceLetter: 'A' },
+        { letter: 'C', text: 'z', sourceLetter: 'B' },
+      ],
+      note: '  check the limits  ',
+      feedback: { confidence: 'doubt' as const, doubtLetters: ['B'] },
+    };
+    const older = { ...answer('q1', 1), feedback: { confidence: 'sure' as const } };
+    const [entry] = collectAttemptQuestions([attempt('new', 20, [shuffled]), attempt('old', 10, [older])]);
+    expect(entry.feedback).toEqual({ confidence: 'doubt', doubtLetters: ['A'] });
+    expect(entry.answers.map((a) => a.note)).toEqual([undefined, 'check the limits']);
+  });
+
+  it('applies tag filters over the status filter, exclude winning, and the own decision over all', () => {
+    const guessed = { feedback: { confidence: 'guess' as const } };
+    const trick = { feedback: { causes: ['trickUnderstood' as const] } };
+    const both = { feedback: { confidence: 'guess' as const, causes: ['trickUnderstood' as const] } };
+    const filters = { guess: 'include', trickUnderstood: 'exclude' } as const;
+    expect(matchesFeedbackFilters(guessed, false, filters)).toBe(true);
+    expect(matchesFeedbackFilters(trick, true, filters)).toBe(false);
+    expect(matchesFeedbackFilters(both, true, filters)).toBe(false);
+    expect(matchesFeedbackFilters({}, true, filters)).toBe(true);
+    expect(matchesFeedbackFilters({}, false, filters)).toBe(false);
+    expect(matchesFeedbackFilters({ feedback: { exportDecision: 'include', causes: ['trickUnderstood'] } }, false, filters)).toBe(true);
+    expect(optedOut({ feedback: { exportDecision: 'exclude' } })).toBe(true);
+    expect(optedOut({})).toBe(false);
   });
 });

@@ -12,7 +12,7 @@ Questions are the largest, most structured, and most actively-evolving entity (t
 |----|----|-----------------|
 | `USER#{sub}` | `SETTINGS` | `AppSettings` (theme, models, activePackId, languages, review/quiz defaults, workspace tab order, `noteDeletion`: what deleting a certification does to its notes, read by the data Lambda) |
 | `USER#{sub}` | `PROFILE` | `StudentProfile` (identity, interests, per-certification track status, accommodation default, optional `studyGoal`: `certification` or `concurso`, unset = not chosen yet) — see `frontend/src/app/core/models/profile.model.ts` |
-| `USER#{sub}` | `PACK#{id}` | `Pack`, i.e. a **certification** or a **concurso** (name, code, provider, level, domains, timing, pass mark, catalog id, color, export intros; optional `track`, unset = `certification`, and for a concurso `examBoard`, `agency`, `position`, `examDate`; see `docs/study-tracks.md`) — see `frontend/src/app/core/models/pack.model.ts` |
+| `USER#{sub}` | `PACK#{id}` | `Pack`, i.e. a **certification** or a **concurso** (name, code, provider, level, domains, timing, pass mark, catalog id, color, export intros; optional `archivedAt` (epoch ms; set = archived and read-only, see `docs/backend.md`), optional `track`, unset = `certification`, and for a concurso `examBoard`, `agency`, `position`, `examDate`; see `docs/study-tracks.md`) — see `frontend/src/app/core/models/pack.model.ts` |
 | `USER#{sub}` | `BANK#{id}` | `QuestionBank`, one practice exam of the certification (packId, author, version, sourceUrl, description; no separate name) — see `frontend/src/app/core/models/bank.model.ts` |
 | `USER#{sub}` | `AUTHOR#{id}` | `BankAuthor`, who writes question banks (name, url, notes), shared by every certification. Banks keep the author's name as text; renaming or deleting an author rewrites those banks — see `frontend/src/app/core/models/author.model.ts` |
 | `USER#{sub}` | `NOTE#{id}` | `Note` metadata (scope, title, tags, excerpt, wordCount); the body is in S3 (below). `scope` is `{ all, providers, packIds }` (where the note shows up); notes saved before it existed carry a `packId` instead, which the app ignores and drops on the next scope write — see `frontend/src/app/core/models/note.model.ts` |
@@ -249,6 +249,12 @@ export interface QuizAttemptAnswer {
                         // correction" during the attempt; wins over grading by letters
   excluded?: boolean;   // the student disregarded the question during the attempt:
                         // left out of totalScore and maxScore
+  feedback?: {          // the student's self-assessment, absent when nothing was marked
+    confidence?: 'sure' | 'doubt' | 'guess';
+    doubtLetters?: string[];  // with 'doubt': other letters hesitated over, as shown
+    causes?: ('unknownConcept' | 'couldNotApply' | 'confusedConcepts' | 'detailSlip' | 'trickUnderstood' | 'rushed')[];
+    exportDecision?: 'include' | 'exclude';  // overrides the Export filters
+  };
 }
 
 export interface QuizAttempt {
@@ -277,7 +283,7 @@ export interface QuizAttempt {
 
 - **Legacy rows** saved before `status` existed have no `status` field at all (full-JSON-passthrough backend, so old items are simply missing new keys) — the frontend treats a missing status as `FINISHED`, since they can only ever have been finished attempts.
 - **Resume caveat**: `alternativesSnapshot` never carries each alternative's rationale (`comment`) text — only `letter`+`text`. Resuming normally reconstructs questions from the live `Question` rows (full fidelity, including comments), falling back to this frozen snapshot only if the live question was deleted since the attempt was saved — in that rare fallback path, an already-checked question's rationale is not shown. This is an accepted, documented degradation, not a bug.
-- **Delete**: `DELETE /data/attempts/{id}?examSlug=&startedAt=` discards a session (used for the setup screen's "Discard" action on an in-progress attempt). Both query params are required and must be exact — they're how the Lambda reconstructs the sk to delete, since DynamoDB deletes are by full key, not by an arbitrary attribute filter.
+- **Delete**: `DELETE /data/attempts/{id}?examSlug=&startedAt=` discards a session (the setup screen's "Discard" on an in-progress attempt, and the trash button in Quiz history and Performance for a finished one). Both query params are required and must be exact — they're how the Lambda reconstructs the sk to delete, since DynamoDB deletes are by full key, not by an arbitrary attribute filter.
 - **Several open sessions**: a user may keep up to `MAX_IN_PROGRESS_ATTEMPTS` (5, in `quiz-attempt.model.ts`) `IN_PROGRESS` attempts at once, including several of the same exam, and switch between them with the runner's "Save and exit" (`QuizService.leave()`). Nothing in the key design needed to change for this, since every attempt already has its own sk; the limit is enforced client-side at quiz start. Because the list `Query` is eventually consistent, `QuizAttemptsService` lays this device's own latest writes over the fetched list, so a session the user just left never shows up stale or missing on the setup screen.
 
 ## Related docs

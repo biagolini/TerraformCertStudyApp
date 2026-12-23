@@ -11,7 +11,7 @@ import { ProfileService } from '../../core/services/profile.service';
 import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
 import { StarterKitService } from '../../core/services/starter-kit.service';
 import { I18nService } from '../../core/i18n/i18n.service';
-import { Pack } from '../../core/models/pack.model';
+import { Pack, isArchived } from '../../core/models/pack.model';
 import { CertificationDialogComponent } from '../packs/certification-dialog.component';
 import { examPath } from '../../core/utils/routes.util';
 import { STUDY_TRACKS, StudyTrack, trackConfig, trackOf } from '../../core/models/study-track.model';
@@ -163,11 +163,17 @@ const STRIP_SIZE = 4;
               <input class="ui-input" type="search" [ngModel]="query()" (ngModelChange)="query.set($event)" [placeholder]="i18n.t('common.search')" [attr.aria-label]="i18n.tt('home.searchMine', goal())" />
             </label>
             <button type="button" class="ui-btn ui-btn-soft ui-btn-icon add-inline" (click)="openNew(null)" [attr.aria-label]="i18n.tt('home.addCertification', goal())" [title]="i18n.tt('home.addCertification', goal())"><app-icon name="plus" size="18" /></button>
-            <span class="ui-faint push">{{ i18n.t('home.activeCount', { shown: cards().length, total: packs.packs().length }) }}</span>
+            <span class="ui-faint push">{{ i18n.t('home.activeCount', { shown: activeShown(), total: activeTotal() }) }}</span>
+            @if (archivedCount() > 0) {
+              <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" [attr.aria-pressed]="showArchived()" (click)="showArchived.set(!showArchived())">
+                <app-icon name="lock" size="14" />
+                {{ showArchived() ? i18n.t('archive.hideArchived') : i18n.t('archive.showArchived', { count: archivedCount() }) }}
+              </button>
+            }
           </div>
           <div class="ui-grid study-grid">
             @for (card of cards(); track card.pack.id) {
-              <article class="ui-card ui-card-hover study">
+              <article class="ui-card ui-card-hover study" [class.archived]="card.archived">
                 <div class="study-top">
                   <span class="study-icon" [style.background]="card.pack.color" aria-hidden="true">
                     <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15a6 6 0 100-12 6 6 0 000 12zm-3.5 4.5L12 15l3.5 4.5M8.5 13.5L7 21l5-2.5L17 21l-1.5-7.5"/></svg>
@@ -182,6 +188,9 @@ const STRIP_SIZE = 4;
                       }
                       @if (card.status) {
                         <span class="ui-chip" [class.ui-chip-good]="card.status === 'earned'">{{ i18n.t('track.' + card.status) }}</span>
+                      }
+                      @if (card.archived) {
+                        <span class="ui-chip"><app-icon name="lock" size="12" /> {{ i18n.t('archive.badge') }}</span>
                       }
                     </div>
                     <h3>{{ card.pack.name }}</h3>
@@ -229,6 +238,7 @@ const STRIP_SIZE = 4;
         (cancelled)="dialog.set(null)"
         (saved)="onSaved($event.pack, $event.created)"
         (deleted)="dialog.set(null)"
+        (archiveChanged)="onArchiveChanged($event)"
       />
     }
   `,
@@ -428,6 +438,20 @@ const STRIP_SIZE = 4;
         flex-direction: column;
         gap: var(--space-sm);
       }
+      /* An archived certification reads as switched off: muted text and icon,
+         still clickable so it can be opened (read-only) or unarchived. */
+      .study.archived {
+        background: var(--bg-elevated);
+        color: var(--text-muted);
+      }
+      .study.archived h3,
+      .study.archived .ui-stat strong {
+        color: var(--text-muted);
+      }
+      .study.archived .study-icon {
+        filter: grayscale(1);
+        opacity: 0.55;
+      }
       .study-top {
         display: flex;
         gap: var(--space-sm);
@@ -542,16 +566,26 @@ export class HomePageComponent {
   readonly strip = computed(() => this.available().slice(0, STRIP_SIZE));
   readonly quickStart = computed(() => this.available().slice(0, 2));
 
+  /** Off on every visit: archived certifications are out of the way unless asked for. */
+  readonly showArchived = signal(false);
+  readonly archivedCount = computed(() => this.packs.packs().filter(isArchived).length);
+  readonly activeTotal = computed(() => this.packs.packs().length - this.archivedCount());
+  readonly activeShown = computed(() => this.cards().filter((c) => !c.archived).length);
+
   readonly cards = computed(() => {
     const q = this.query().trim().toLowerCase();
+    const showArchived = this.showArchived();
     const questionCounts = countBy(this.questions.allQuestions(), (x) => x.packId);
     const bankCounts = countBy(this.banks.all(), (x) => x.packId);
     const attemptCounts = countBy(this.attempts.finishedAttempts(), (x) => x.packId);
     return [...this.packs.packs()]
+      .filter((p) => showArchived || !isArchived(p))
       .filter((p) => !q || `${p.code ?? ''} ${p.name}`.toLowerCase().includes(q))
-      .sort((a, b) => (b.lastStudiedAt ?? b.createdAt) - (a.lastStudiedAt ?? a.createdAt))
+      // Active first, then archived; most recently studied first within each.
+      .sort((a, b) => Number(isArchived(a)) - Number(isArchived(b)) || (b.lastStudiedAt ?? b.createdAt) - (a.lastStudiedAt ?? a.createdAt))
       .map((pack) => ({
         pack,
+        archived: isArchived(pack),
         questions: questionCounts.get(pack.id) ?? 0,
         banks: bankCounts.get(pack.id) ?? 0,
         // Shared notes (all, a provider, several certifications) count in every certification they show in.
@@ -587,6 +621,12 @@ export class HomePageComponent {
 
   openEdit(pack: Pack): void {
     this.dialog.set({ mode: 'edit', pack });
+  }
+
+  /** Archiving closes the dialog (the card leaves the list); unarchiving keeps
+   * it open, since the student usually unarchives to edit. */
+  onArchiveChanged(archived: boolean): void {
+    if (archived) this.dialog.set(null);
   }
 
   onSaved(pack: Pack, created: boolean): void {

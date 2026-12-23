@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeAnswerResult } from './answer-result.util';
+import { describeAnswerResult, describeNotes, describeSelfAssessment } from './answer-result.util';
 
 const at = (selected: string[], score: number, when = 1) => ({ at: when, selected, score });
 
@@ -30,5 +30,25 @@ describe('describeAnswerResult', () => {
     expect(describeAnswerResult(['A'], [at(['A'], 1, 20), at(['B'], 0, 10)])).toBe(
       'The correct answer is A. In attempt 1, the student got this question wrong, because they chose B. In attempt 2, the student chose A and got it right.',
     );
+  });
+});
+
+describe('describeSelfAssessment and describeNotes', () => {
+  it('turns the self-assessment into sentences for the podcast AI', () => {
+    expect(describeSelfAssessment([{ at: 1, feedback: { confidence: 'doubt', doubtLetters: ['D', 'C'] } }])).toBe(
+      'The student said they were torn between their answer and C and D.',
+    );
+    expect(describeSelfAssessment([{ at: 1, feedback: { confidence: 'guess', causes: ['unknownConcept'] } }])).toBe(
+      'The student said they guessed and they do not know the concept behind the question.',
+    );
+    expect(describeSelfAssessment([{ at: 1 }])).toBe('');
+  });
+
+  it('numbers attempts when the question appeared in several', () => {
+    expect(describeSelfAssessment([{ at: 20, feedback: { confidence: 'sure' } }, { at: 10 }])).toBe(
+      'In attempt 2, the student said they were sure of their answer.',
+    );
+    expect(describeNotes([{ at: 20, note: 'Second' }, { at: 10, note: 'First' }])).toBe('In attempt 1:\n\nFirst\n\nIn attempt 2:\n\nSecond');
+    expect(describeNotes([{ at: 1, note: '  only  ' }])).toBe('only');
   });
 });

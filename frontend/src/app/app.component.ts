@@ -15,6 +15,7 @@ import { OfflineIndicatorComponent } from './shared/components/offline-indicator
 import { I18nService } from './core/i18n/i18n.service';
 import { withAlpha } from './core/utils/color.util';
 import { IconComponent } from './shared/components/icon.component';
+import { ArchivedNoticeComponent } from './shared/components/archived-notice.component';
 
 /**
  * Authenticated layout: a sticky header (brand → Home, breadcrumb to the
@@ -35,6 +36,7 @@ import { IconComponent } from './shared/components/icon.component';
     SyncStatusComponent,
     ImportStatusPillComponent,
     OfflineIndicatorComponent,
+    ArchivedNoticeComponent,
   ],
   styleUrl: './app.component.scss',
   template: `
@@ -121,6 +123,7 @@ import { IconComponent } from './shared/components/icon.component';
       <main class="app-main">
         <router-outlet />
       </main>
+      <app-archived-notice />
     </div>
   `,
 })

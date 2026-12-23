@@ -2,6 +2,7 @@ import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { DisregardReason, Question, isAnnulled, isDisregarded, correctLetters as questionCorrectLetters } from '../models/question.model';
 import { DEFAULT_PASSING_SCORE_PERCENT, Pack } from '../models/pack.model';
 import { QuizAttempt, QuizAttemptAnswer, QuizAttemptStatus, TutorMessage } from '../models/quiz-attempt.model';
+import { AnswerFeedback, normalizeFeedback } from '../models/answer-feedback.model';
 import { DEFAULT_QUIZ_SETTINGS, QuizAnswer, QuizPhase, QuizScope, QuizSettings, ScoreOverride } from '../models/quiz.model';
 import { slugify } from '../utils/file-splitter.util';
 import { TextRange, toggleRanges } from '../utils/text-range.util';
@@ -110,6 +111,12 @@ export class QuizService {
   private readonly tutorState = signal<Record<string, TutorMessage[]>>({});
   /** Questions of this session that do not count (see Question.disregarded). */
   private readonly excludedState = signal<Record<string, boolean>>({});
+  /** Note text per question as last confirmed by the server, so the note's
+   * "Save" button knows whether there is anything left to save. */
+  private readonly savedNotesState = signal<Record<string, string>>({});
+  private readonly noteSavingState = signal(false);
+  /** The student's self-assessment per question (see AnswerFeedback). */
+  private readonly feedbackState = signal<Record<string, AnswerFeedback>>({});
   private tickInterval: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
   private activePackAtStart: Pack | null = null;
@@ -418,6 +425,8 @@ export class QuizService {
     this.reviewFlagsState.set({});
     this.tutorState.set({});
     this.excludedState.set({});
+    this.feedbackState.set({});
+    this.savedNotesState.set({});
     this.startedAt = Date.now();
     this.questionStartedAtState.set(this.startedAt);
     this.questionCheckedAtState.set(null);
@@ -551,6 +560,72 @@ export class QuizService {
     this.scheduleAnnotationSync();
   }
 
+  readonly noteSaving = this.noteSavingState.asReadonly();
+  /** The current question's note differs from what the server last confirmed. */
+  readonly currentNoteUnsaved = computed(() => {
+    const q = this.currentQuestion();
+    if (!q) return false;
+    return (this.annotationsState()[q.id]?.note ?? '') !== (this.savedNotesState()[q.id] ?? '');
+  });
+
+  /** "Save" on the note: sends the session now instead of waiting for the
+   * debounced sync, and tells the caller whether the server confirmed it. */
+  async saveNow(): Promise<boolean> {
+    if (this.phaseState() !== 'running' || this.noteSavingState()) return false;
+    this.cancelAnnotationDebounce();
+    this.noteSavingState.set(true);
+    try {
+      return await this.pushInProgress();
+    } finally {
+      this.noteSavingState.set(false);
+    }
+  }
+
+  readonly feedbackById = this.feedbackState.asReadonly();
+  readonly currentFeedback = computed<AnswerFeedback>(() => {
+    const q = this.currentQuestion();
+    return (q && this.feedbackState()[q.id]) || {};
+  });
+
+  /** Merges a change into the current question's self-assessment while the
+   * exam runs. Saved with the debounced in-progress sync, like a note. */
+  updateCurrentFeedback(patch: Partial<AnswerFeedback>): void {
+    const q = this.currentQuestion();
+    if (!q || this.phaseState() !== 'running') return;
+    this.writeFeedback(q.id, patch);
+    this.scheduleAnnotationSync();
+  }
+
+  /** Same change on the FINISHED attempt shown in results (the post-result
+   * questions of a strict exam are only answerable there), saved at once.
+   * Scores are untouched. */
+  updateFinishedFeedback(questionId: string, patch: Partial<AnswerFeedback>): void {
+    const attempt = this.lastAttemptState();
+    if (!attempt || this.phaseState() !== 'results') return;
+    const next = this.writeFeedback(questionId, patch);
+    const updated: QuizAttempt = {
+      ...attempt,
+      answers: attempt.answers.map((a) => {
+        if (a.questionId !== questionId) return a;
+        const { feedback: _old, ...rest } = a;
+        return next ? { ...rest, feedback: next } : rest;
+      }),
+    };
+    this.lastAttemptState.set(updated);
+    void this.attemptsService.save(updated).then((ok) => {
+      if (!ok) console.error('[QuizService] Failed to save the self-assessment.');
+    });
+  }
+
+  private writeFeedback(questionId: string, patch: Partial<AnswerFeedback>): AnswerFeedback | undefined {
+    const next = normalizeFeedback({ ...(this.feedbackState()[questionId] ?? {}), ...patch });
+    this.feedbackState.update((prev) => {
+      const { [questionId]: _old, ...rest } = prev;
+      return next ? { ...rest, [questionId]: next } : rest;
+    });
+    return next;
+  }
+
   /** Grades every answered question, builds + persists the attempt, and moves to results. */
   finish(): void {
     this.flushTimeSpent();
@@ -671,8 +746,10 @@ export class QuizService {
     const times: Record<string, number> = {};
     const flags: Record<string, boolean> = {};
     const tutor: Record<string, TutorMessage[]> = {};
+    const feedback: Record<string, AnswerFeedback> = {};
     for (const a of attempt.answers) {
       if (a.tutor?.length) tutor[a.questionId] = a.tutor;
+      if (a.feedback) feedback[a.questionId] = a.feedback;
       answers[a.questionId] = {
         selected: a.selected,
         checked: a.checked,
@@ -690,6 +767,8 @@ export class QuizService {
     this.timeSpentState.set(times);
     this.reviewFlagsState.set(flags);
     this.tutorState.set(tutor);
+    this.feedbackState.set(feedback);
+    this.savedNotesState.set(Object.fromEntries(attempt.answers.map((a) => [a.questionId, a.note ?? ''])));
     // A question marked as not counting since this attempt was paused stops counting here too.
     this.excludedState.set({ ...excludedFrom(attempt), ...Object.fromEntries(questions.filter(isDisregarded).map((q) => [q.id, true])) });
     this.currentIndexState.set(Math.max(0, Math.min(attempt.currentIndex, questions.length - 1)));
@@ -753,8 +832,10 @@ export class QuizService {
     const answers: Record<string, QuizAnswer> = {};
     const times: Record<string, number> = {};
     const tutor: Record<string, TutorMessage[]> = {};
+    const feedback: Record<string, AnswerFeedback> = {};
     for (const a of attempt.answers) {
       if (a.tutor?.length) tutor[a.questionId] = a.tutor;
+      if (a.feedback) feedback[a.questionId] = a.feedback;
       answers[a.questionId] = {
         selected: a.selected,
         checked: true,
@@ -773,6 +854,7 @@ export class QuizService {
     this.annotationsState.set({});
     this.reviewFlagsState.set({});
     this.tutorState.set(tutor);
+    this.feedbackState.set(feedback);
     this.excludedState.set(excludedFrom(attempt));
     this.currentIndexState.set(0);
     this.lastAttemptState.set(attempt);
@@ -820,6 +902,8 @@ export class QuizService {
     this.annotationsState.set({});
     this.timeSpentState.set({});
     this.reviewFlagsState.set({});
+    this.feedbackState.set({});
+    this.savedNotesState.set({});
     this.questionCheckedAtState.set(null);
     this.pausedState.set(false);
     this.pausedAt = null;
@@ -892,6 +976,7 @@ export class QuizService {
     const times = this.timeSpentState();
     const flags = this.reviewFlagsState();
     const tutor = this.tutorState();
+    const feedback = this.feedbackState();
     const answerRecords: QuizAttemptAnswer[] = this.questionsState().map((q) => {
       const a = answers[q.id] ?? EMPTY_ANSWER;
       const ann = annotations[q.id] ?? EMPTY_ANNOTATIONS;
@@ -918,6 +1003,7 @@ export class QuizService {
         ...(tutor[q.id]?.length ? { tutor: tutor[q.id] } : {}),
         ...(a.scoreOverride ? { scoreOverride: a.scoreOverride } : {}),
         ...(this.excludedState()[q.id] ? { excluded: true } : {}),
+        ...(feedback[q.id] ? { feedback: feedback[q.id] } : {}),
       };
     });
     const { totalScore, maxScore } = attemptTotals(answerRecords);
@@ -954,7 +1040,7 @@ export class QuizService {
   private syncInProgress(): void {
     if (this.phaseState() !== 'running') return;
     this.cancelAnnotationDebounce();
-    void this.attemptsService.syncInProgress(this.snapshotAttempt('IN_PROGRESS'));
+    void this.pushInProgress();
   }
 
   private scheduleAnnotationSync(): void {
@@ -962,8 +1048,21 @@ export class QuizService {
     if (this.annotationSyncTimer) clearTimeout(this.annotationSyncTimer);
     this.annotationSyncTimer = setTimeout(() => {
       this.annotationSyncTimer = null;
-      void this.attemptsService.syncInProgress(this.snapshotAttempt('IN_PROGRESS'));
+      void this.pushInProgress();
     }, QuizService.ANNOTATION_SYNC_DEBOUNCE_MS);
+  }
+
+  /** Every in-progress save goes through here, so an automatic save that the
+   * server confirmed also marks the notes it carried as saved. It records the
+   * text that was sent, not what is in the field now: an edit typed while the
+   * request was in flight stays unsaved. */
+  private async pushInProgress(): Promise<boolean> {
+    const snapshot = this.snapshotAttempt('IN_PROGRESS');
+    const ok = await this.attemptsService.syncInProgress(snapshot);
+    if (ok && snapshot.id === this.attemptId) {
+      this.savedNotesState.update((prev) => ({ ...prev, ...Object.fromEntries(snapshot.answers.map((a) => [a.questionId, a.note])) }));
+    }
+    return ok;
   }
 
   private cancelAnnotationDebounce(): void {

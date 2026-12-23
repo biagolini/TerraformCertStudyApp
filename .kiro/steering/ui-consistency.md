@@ -22,6 +22,7 @@ A new control must look and behave like the same kind of control elsewhere in th
 | Icon-only action | `ui-btn ui-btn-icon` with `aria-label` and `title` | see `ui-icons.md` |
 | Link to an imported question's original PDF and answer key | `<app-source-links>` | `shared/components/source-links.component.ts` |
 | Mark a question as not counting (with a reason, and undo) | `<app-disregard-control>` | `shared/components/disregard-control.component.ts` |
+| Student's self-assessment of a mock-exam answer (confidence, cause, export decision) | `<app-answer-feedback>` | `shared/components/answer-feedback.component.ts` |
 
 ## Do not
 

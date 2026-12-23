@@ -1,6 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { environment } from '../../../environments/environment';
 import { ImportDraftQuestion, normalizeDraftImages } from '../models/import-draft.model';
+import { StorageService } from './storage.service';
 import { AuthService } from './auth.service';
 
 /** Backs the review screen only — job-scoped state that's only relevant
@@ -33,6 +34,7 @@ export interface DraftLogs {
 @Injectable({ providedIn: 'root' })
 export class ImportReviewService {
   private readonly auth = inject(AuthService);
+  private readonly storage = inject(StorageService);
   private readonly apiUrl = environment.apiUrl;
 
   private readonly draftsState = signal<ImportDraftQuestion[]>([]);
@@ -49,6 +51,7 @@ export class ImportReviewService {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
+        void this.storage.checkArchived(res);
         this.draftsState.set([]);
         return;
       }
@@ -69,6 +72,7 @@ export class ImportReviewService {
       body: JSON.stringify(hint ? { hint } : {}),
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Re-extract failed.' };
     }
@@ -91,6 +95,7 @@ export class ImportReviewService {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { requestId: null, calls: [], events: [], error: body.error || 'Failed to load logs.' };
     }
@@ -115,6 +120,7 @@ export class ImportReviewService {
       body: JSON.stringify(edits),
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to save edits.' };
     }
@@ -141,6 +147,7 @@ export class ImportReviewService {
       body: JSON.stringify({ stem, alternatives }),
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to generate a title.' };
     }
@@ -164,6 +171,7 @@ export class ImportReviewService {
       body: JSON.stringify(options),
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to start explanation generation.' };
     }
@@ -181,6 +189,7 @@ export class ImportReviewService {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to save.' };
     }
@@ -197,6 +206,7 @@ export class ImportReviewService {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to delete.' };
     }
@@ -214,6 +224,7 @@ export class ImportReviewService {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to add a new question.' };
     }

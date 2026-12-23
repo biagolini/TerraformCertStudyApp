@@ -253,6 +253,98 @@ def _error(msg, status=400):
     return _json({"error": msg}, status)
 
 
+# ==========================================================================
+# Archived certifications are read-only
+# ==========================================================================
+# A certification (PACK#) with `archivedAt` set is kept for reading but no
+# longer edited: Home hides it and its workspace still opens by URL. The
+# frontend greys out the controls it can, but it is the last line that
+# matters, so every write that targets an archived certification, or one of
+# its banks, questions, transcripts, chats, mock exams or import jobs, is
+# refused here with a 409 the SPA recognizes by `code`. The only pack write
+# allowed is the one that clears `archivedAt` (unarchive). Notes are not
+# checked: a note can show in several certifications at once.
+PACK_ARCHIVED_CODE = "PACK_ARCHIVED"
+PACK_ARCHIVED_MESSAGE = "This certification is archived. Unarchive it and try again."
+
+# Writes whose body names the certification.
+_BODY_PACK_ENDPOINTS = {"put_bank", "put_question", "put_script", "put_chat", "put_attempt", "create_import"}
+# Writes that only name the item: its stored row says which certification it belongs to.
+_STORED_PACK_ENDPOINTS = {
+    "delete_bank": ("table", "BANK#"),
+    "delete_question": ("questions", "QUESTION#"),
+    "correct_question": ("questions", "QUESTION#"),
+    "delete_script": ("table", "SCRIPT#"),
+    "delete_chat": ("table", "CHAT#"),
+}
+
+
+def _stored_data(dynamo_table, key):
+    item = dynamo_table.get_item(Key=key).get("Item")
+    if not item:
+        return None
+    raw = item.get("data")
+    return json.loads(raw) if isinstance(raw, str) else (raw or {})
+
+
+def _pack_is_archived(pk, pack_id):
+    if not pack_id or not isinstance(pack_id, str):
+        return False
+    pack = _stored_data(table, {"pk": pk, "sk": f"PACK#{pack_id}"})
+    return bool(pack and pack.get("archivedAt"))
+
+
+def _write_target_pack_id(pk):
+    """Certification a write request targets, or None when it targets none."""
+    endpoint = request.endpoint
+    args = request.view_args or {}
+    item_id = args.get("item_id")
+    if endpoint in _BODY_PACK_ENDPOINTS:
+        body = request.get_json(force=True, silent=True)
+        return body.get("packId") if isinstance(body, dict) else None
+    if endpoint in _STORED_PACK_ENDPOINTS and item_id:
+        which, prefix = _STORED_PACK_ENDPOINTS[endpoint]
+        dynamo_table = questions_table if which == "questions" else table
+        data = _stored_data(dynamo_table, {"pk": pk, "sk": f"{prefix}{item_id}"})
+        return (data or {}).get("packId")
+    if endpoint == "delete_attempt" and item_id:
+        try:
+            started_at = int(request.args.get("startedAt", ""))
+        except ValueError:
+            return None  # the route itself answers 400
+        sk = f"ATTEMPT#{request.args.get('examSlug', '')}#{started_at:013d}#{item_id}"
+        data = _stored_data(quiz_attempts_table, {"pk": pk, "sk": sk})
+        return (data or {}).get("packId")
+    if request.path.startswith("/data/imports/") and item_id:
+        _, job = _load_job(pk, item_id)
+        return (job or {}).get("packId")
+    return None
+
+
+@app.before_request
+def _reject_writes_to_archived_packs():
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    pk = _user_pk()
+    if not pk:
+        return None  # each route answers 401 itself
+    endpoint = request.endpoint
+    item_id = (request.view_args or {}).get("item_id")
+    if endpoint in ("put_pack", "delete_pack"):
+        stored = _stored_data(table, {"pk": pk, "sk": f"PACK#{item_id}"}) if item_id else None
+        if not stored or not stored.get("archivedAt"):
+            return None
+        if endpoint == "put_pack":
+            body = request.get_json(force=True, silent=True)
+            # Clearing archivedAt is the unarchive itself.
+            if not (isinstance(body, dict) and body.get("archivedAt")):
+                return None
+        return _json({"error": PACK_ARCHIVED_MESSAGE, "code": PACK_ARCHIVED_CODE}, 409)
+    if _pack_is_archived(pk, _write_target_pack_id(pk)):
+        return _json({"error": PACK_ARCHIVED_MESSAGE, "code": PACK_ARCHIVED_CODE}, 409)
+    return None
+
+
 def _query_all_items(dynamo_table, pk):
     """A DynamoDB Query only returns up to ~1MB per call — a single
     unpaginated query here silently truncated results once a user's total

@@ -3,7 +3,7 @@ import { Question, withValidLetters, DisregardReason } from '../models/question.
 import { DEFAULT_DOMAIN } from '../models/settings.model';
 import { searchQuestions } from '../utils/search.util';
 import { PacksService } from './packs.service';
-import { StorageService } from './storage.service';
+import { StorageService, isArchivedResponse } from './storage.service';
 
 @Injectable({ providedIn: 'root' })
 export class QuestionsService {
@@ -140,7 +140,7 @@ export class QuestionsService {
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) return { ok: false, error: 'permission' };
       if (res.status === 404) return { ok: false, error: 'notFound' };
-      if (res.status === 409) return { ok: false, error: 'conflict' };
+      if (res.status === 409) return { ok: false, error: (await isArchivedResponse(res)) ? 'archived' : 'conflict' };
       const detail = await res.json().then((b: { error?: string }) => b.error ?? '').catch(() => '');
       return { ok: false, error: detail ? `server:${detail}` : 'server' };
     }

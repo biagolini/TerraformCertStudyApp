@@ -4,10 +4,12 @@ import { TutorDialogComponent } from '../tutor/tutor-dialog.component';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { DomainBadgeComponent } from '../../shared/components/domain-badge.component';
 import { QuestionCorrectionComponent } from './question-correction.component';
+import { AnswerFeedbackComponent } from '../../shared/components/answer-feedback.component';
 import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.component';
 import { Question } from '../../core/models/question.model';
 import { QuizAnswer } from '../../core/models/quiz.model';
 import { QuizAttempt } from '../../core/models/quiz-attempt.model';
+import { AnswerFeedback } from '../../core/models/answer-feedback.model';
 import { attemptScoreAtTimeLimit, formatClock, QuizService } from '../../core/services/quiz.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { BanksService } from '../../core/services/banks.service';
@@ -29,7 +31,7 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
 @Component({
   selector: 'app-quiz-results',
   standalone: true,
-  imports: [IconComponent, DomainBadgeComponent, MarkdownRendererComponent, TutorDialogComponent, QuestionCorrectionComponent],
+  imports: [IconComponent, DomainBadgeComponent, MarkdownRendererComponent, TutorDialogComponent, QuestionCorrectionComponent, AnswerFeedbackComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="results-card">
@@ -171,6 +173,13 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
                   </div>
                 }
                 <app-question-correction [question]="row.question" />
+                <app-answer-feedback
+                  [feedback]="feedbackFor(row.question.id)"
+                  [correct]="row.answer.correct"
+                  [letters]="lettersOf(row.question)"
+                  [selected]="row.answer.selected"
+                  (changed)="quiz.updateFinishedFeedback(row.question.id, $event)"
+                />
                 <div class="row-actions">
                   <span class="ui-faint"><app-icon name="clock" size="14" /> {{ formatClockValue(timeFor(row.question.id)) }}</span>
                   <span class="row-actions-right">
@@ -214,9 +223,9 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
       .count-pill.blank strong { color: var(--text-faint); }
       .count-pill.flagged strong, .count-pill.flagged app-icon { color: var(--color-amber); }
       .row-flag { display: inline-flex; color: var(--color-amber); flex-shrink: 0; }
-      .row-actions-right { display: inline-flex; flex-wrap: wrap; gap: var(--space-sm); justify-content: flex-end; }
       .flag-toggle { display: inline-flex; align-items: center; gap: 6px; }
       .flag-toggle.active { border-color: var(--color-amber); color: var(--color-amber); background: rgba(225, 112, 85, 0.08); }
+      .row-actions-right { display: inline-flex; flex-wrap: wrap; gap: var(--space-sm); justify-content: flex-end; }
       .blank-warning { padding: var(--space-sm) var(--space-md); border-radius: var(--radius-md); background: rgba(225, 112, 85, 0.1); color: var(--color-amber); font-size: var(--font-size-sm); }
       .domain-table-wrap { overflow-x: auto; }
       .domain-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
@@ -366,6 +375,14 @@ export class QuizResultsComponent {
 
   timeFor(id: string): number {
     return this.quiz.timeSpentById()[id] ?? 0;
+  }
+
+  feedbackFor(id: string): AnswerFeedback {
+    return this.quiz.feedbackById()[id] ?? {};
+  }
+
+  lettersOf(q: Question): string[] {
+    return q.alternatives.map((a) => a.letter);
   }
 
   answerFor(id: string): string[] {

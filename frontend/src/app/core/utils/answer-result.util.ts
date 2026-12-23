@@ -1,3 +1,5 @@
+import { AnswerCause, AnswerFeedback } from '../models/answer-feedback.model';
+
 /** One graded answer the student gave to a question in a mock exam. */
 export interface AnswerResultInput {
   at: number;
@@ -45,4 +47,67 @@ export function describeAnswerResult(correct: readonly string[], answers: readon
     return sentence.endsWith('.') ? sentence : `${sentence}.`;
   });
   return [key, ...verdicts].filter(Boolean).join(' ');
+}
+
+/** Self-assessment of one answer, in bank letters (see AnswerFeedback). */
+export interface SelfAssessmentInput {
+  at: number;
+  feedback?: AnswerFeedback;
+  note?: string;
+}
+
+/** Each cause as a predicate after "they", so several join into one sentence. */
+const CAUSE_TEXT: Record<AnswerCause, string> = {
+  unknownConcept: 'do not know the concept behind the question',
+  couldNotApply: 'know the concept but could not apply it to the scenario',
+  confusedConcepts: 'confused two similar concepts',
+  detailSlip: 'knew the subject but slipped on a detail (a limit, a number or an exact name)',
+  trickUnderstood: 'fell for a trick or misread the question, and understand it now',
+  rushed: 'ran out of time or rushed',
+};
+
+function feedbackSentences(f: AnswerFeedback): string[] {
+  const out: string[] = [];
+  if (f.confidence === 'sure') out.push('they were sure of their answer');
+  if (f.confidence === 'guess') out.push('they guessed');
+  if (f.confidence === 'doubt') {
+    const others = [...(f.doubtLetters ?? [])].sort();
+    out.push(others.length ? `they were torn between their answer and ${list(others)}` : 'they were unsure of their answer');
+  }
+  if (f.causes?.length) out.push(`they ${list(f.causes.map((c) => CAUSE_TEXT[c]))}`);
+  return out;
+}
+
+/**
+ * The "Student self-assessment" paragraph: what the student said about each
+ * answer, numbered like the performance paragraph ("In attempt 2, ...") when
+ * the question appeared in more than one mock exam. Written for the AI that
+ * turns the export into a podcast, so it can aim at the exact confusion.
+ * Empty when no answer has a self-assessment.
+ */
+export function describeSelfAssessment(answers: readonly SelfAssessmentInput[]): string {
+  const ordered = [...answers].sort((a, b) => a.at - b.at);
+  const lines: string[] = [];
+  ordered.forEach((a, i) => {
+    const parts = a.feedback ? feedbackSentences(a.feedback) : [];
+    if (parts.length === 0) return;
+    const said = `the student said ${list(parts)}`;
+    const sentence = ordered.length > 1 ? `In attempt ${i + 1}, ${said}` : `${said[0].toUpperCase()}${said.slice(1)}`;
+    lines.push(`${sentence}.`);
+  });
+  return lines.join(' ');
+}
+
+/** The student's own notes, verbatim; prefixed with the attempt when the
+ * question appeared in more than one mock exam. Empty when there is none. */
+export function describeNotes(answers: readonly SelfAssessmentInput[]): string {
+  const ordered = [...answers].sort((a, b) => a.at - b.at);
+  return ordered
+    .map((a, i) => {
+      const note = a.note?.trim();
+      if (!note) return '';
+      return ordered.length > 1 ? `In attempt ${i + 1}:\n\n${note}` : note;
+    })
+    .filter(Boolean)
+    .join('\n\n');
 }

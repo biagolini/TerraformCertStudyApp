@@ -59,6 +59,10 @@ export interface Pack {
   catalogId?: string;
   /** Epoch ms of the last time the user opened this certification's workspace. */
   lastStudiedAt?: number;
+  /** Epoch ms it was archived. An archived certification is hidden from Home
+   * (unless "Show archived" is on) and read-only: the data Lambda refuses every
+   * write to it and its content, except the one that clears this field. */
+  archivedAt?: number;
   name: string;
   description: string;
   version: string;
@@ -164,4 +168,8 @@ export function isAcceptablePackColor(value: string): boolean {
 
 export function packDisplayLabel(pack: Pack): string {
   return pack.version ? `${pack.name} · ${pack.version}` : pack.name;
+}
+
+export function isArchived(pack: Pick<Pack, 'archivedAt'> | null | undefined): boolean {
+  return !!pack?.archivedAt;
 }

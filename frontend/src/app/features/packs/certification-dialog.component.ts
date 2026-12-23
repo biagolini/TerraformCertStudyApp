@@ -11,6 +11,7 @@ import {
   PackDomain,
   ProviderCategory,
   isAcceptablePackColor,
+  isArchived,
   isValidHexColor,
 } from '../../core/models/pack.model';
 import { CatalogEntry, CatalogService, parseDomains } from '../../core/services/catalog.service';
@@ -46,6 +47,14 @@ import { DEFAULT_STUDY_TRACK, STUDY_TRACKS, StudyTrack, trackConfig, trackOf } f
         </header>
 
         <div class="ui-modal-body">
+          @if (archived()) {
+            <p class="archived-banner" role="status"><app-icon name="lock" size="16" /> {{ i18n.tt('archive.dialogNotice', track()) }}</p>
+          }
+          <!-- An archived certification is shown read-only: a disabled fieldset
+               disables every control inside it, so everything stays readable
+               (and the collapsed sections can still be opened) but nothing is
+               editable. The data Lambda refuses the write anyway. -->
+          <fieldset class="fields" [disabled]="archived()">
           <div class="ui-field">
             <span>{{ i18n.t('studyGoal.label') }}</span>
             <div class="ui-segmented" role="radiogroup" [attr.aria-label]="i18n.t('studyGoal.label')">
@@ -253,6 +262,8 @@ import { DEFAULT_STUDY_TRACK, STUDY_TRACKS, StudyTrack, trackConfig, trackOf } f
             </label>
           </details>
 
+          </fieldset>
+
           @if (confirmDelete()) {
             <div class="danger" role="alert">
               <p>{{ i18n.t('packEditor.deletePackConfirmBody', { name: pack()?.name, count: questionsInPack() }) }}</p>
@@ -271,12 +282,19 @@ import { DEFAULT_STUDY_TRACK, STUDY_TRACKS, StudyTrack, trackConfig, trackOf } f
         </div>
 
         <footer class="ui-modal-foot">
-          @if (pack()) {
-            <button type="button" class="ui-btn ui-btn-danger" (click)="confirmDelete.set(true)">{{ i18n.tt('certDialog.delete', track()) }}</button>
+          @if (archived()) {
             <span class="spacer"></span>
+            <button type="button" class="ui-btn ui-btn-ghost" (click)="cancelled.emit()">{{ i18n.t('common.close') }}</button>
+            <button type="button" class="ui-btn ui-btn-primary" [disabled]="archiving()" (click)="setArchived(false)"><app-icon name="rotate-ccw" /> {{ i18n.t('archive.unarchive') }}</button>
+          } @else {
+            @if (pack()) {
+              <button type="button" class="ui-btn ui-btn-danger" (click)="confirmDelete.set(true)">{{ i18n.tt('certDialog.delete', track()) }}</button>
+              <button type="button" class="ui-btn" [disabled]="archiving()" [title]="i18n.tt('archive.archiveHint', track())" (click)="setArchived(true)"><app-icon name="lock" /> {{ i18n.t('archive.archive') }}</button>
+              <span class="spacer"></span>
+            }
+            <button type="button" class="ui-btn ui-btn-ghost" (click)="cancelled.emit()">{{ i18n.t('common.cancel') }}</button>
+            <button type="submit" class="ui-btn ui-btn-primary" [disabled]="!name.trim()">{{ pack() ? i18n.t('common.save') : i18n.t('certDialog.create') }}</button>
           }
-          <button type="button" class="ui-btn ui-btn-ghost" (click)="cancelled.emit()">{{ i18n.t('common.cancel') }}</button>
-          <button type="submit" class="ui-btn ui-btn-primary" [disabled]="!name.trim()">{{ pack() ? i18n.t('common.save') : i18n.t('certDialog.create') }}</button>
         </footer>
       </form>
     </div>
@@ -488,6 +506,30 @@ import { DEFAULT_STUDY_TRACK, STUDY_TRACKS, StudyTrack, trackConfig, trackOf } f
       .spacer {
         flex: 1;
       }
+      /* The fieldset only exists to disable its controls; it must not change the body's layout. */
+      .fields {
+        display: contents;
+        border: 0;
+        margin: 0;
+        padding: 0;
+        min-width: 0;
+      }
+      .archived-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        margin: 0;
+        padding: var(--space-sm) var(--space-md);
+        border: 1px solid var(--color-amber);
+        border-radius: var(--radius-md);
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        font-size: var(--font-size-sm);
+      }
+      .archived-banner app-icon {
+        color: var(--color-amber);
+        flex-shrink: 0;
+      }
     `,
   ],
 })
@@ -510,6 +552,15 @@ export class CertificationDialogComponent implements OnInit {
   readonly cancelled = output<void>();
   readonly saved = output<{ pack: Pack; created: boolean }>();
   readonly deleted = output<string>();
+  /** The certification was archived (true) or unarchived (false). */
+  readonly archiveChanged = output<boolean>();
+  /** Read from the live list, not the input: the input is the snapshot the
+   * dialog was opened with, and unarchiving must unlock the form at once. */
+  readonly archived = computed(() => {
+    const p = this.pack();
+    return !!p && isArchived(this.packs.getById(p.id) ?? p);
+  });
+  readonly archiving = signal(false);
 
   protected readonly colors = PACK_COLORS;
   protected readonly providers = PROVIDER_CATEGORIES;
@@ -705,7 +756,8 @@ export class CertificationDialogComponent implements OnInit {
   }
 
   save(): void {
-    if (!this.name.trim()) return;
+    // Enter in a field submits the form; an archived certification saves nothing.
+    if (!this.name.trim() || this.archived()) return;
     // Domain order follows the list order; empty rows are dropped.
     const domains = this.domains()
       .filter((d) => d.name.trim())
@@ -755,9 +807,22 @@ export class CertificationDialogComponent implements OnInit {
     this.saved.emit({ pack: created, created: true });
   }
 
+  /** Archiving keeps the stored certification as it is: edits still in the form are not saved. */
+  async setArchived(archived: boolean): Promise<void> {
+    const p = this.pack();
+    if (!p || this.archiving()) return;
+    this.archiving.set(true);
+    try {
+      await this.packs.setArchived(p.id, archived);
+      this.archiveChanged.emit(archived);
+    } finally {
+      this.archiving.set(false);
+    }
+  }
+
   remove(): void {
     const p = this.pack();
-    if (!p) return;
+    if (!p || this.archived()) return;
     this.packs.remove(p.id);
     this.deleted.emit(p.id);
   }

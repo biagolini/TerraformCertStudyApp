@@ -8,7 +8,8 @@ import { BanksService } from '../../core/services/banks.service';
 import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { StorageService } from '../../core/services/storage.service';
-import { ExportBankFilter, ExportPreset, ExportSource } from '../../core/models/export-preset.model';
+import { ExportBankFilter, ExportPreset, ExportSource, FeedbackFilterMode } from '../../core/models/export-preset.model';
+import { ANSWER_CONFIDENCES, FEEDBACK_TAGS, FeedbackTag, feedbackTags } from '../../core/models/answer-feedback.model';
 import { Question, correctLetters, isStarred, isDisregarded } from '../../core/models/question.model';
 import { QuizAttempt, QuizAttemptAnswer } from '../../core/models/quiz-attempt.model';
 import {
@@ -20,6 +21,8 @@ import {
   exportFileName,
   isWrongScore,
   matchesAttemptFilter,
+  matchesFeedbackFilters,
+  optedOut,
   planExportFiles,
   sanitizeFilePrefix,
 } from '../../core/utils/export-plan.util';
@@ -29,7 +32,7 @@ import { BankPickerComponent, everyBankSelected } from '../../shared/components/
 import { IconComponent } from '../../shared/components/icon.component';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { attemptBankLabel } from '../../core/utils/attempt-bank-label.util';
-import { describeAnswerResult } from '../../core/utils/answer-result.util';
+import { describeAnswerResult, describeNotes, describeSelfAssessment } from '../../core/utils/answer-result.util';
 
 type BankQuestionFilter = ExportBankFilter;
 
@@ -157,6 +160,12 @@ const FILE_PREVIEW_LIMIT = 6;
                 <span class="option-label">{{ i18n.t('exportPage.includeDisregarded', { count: disregardedInSource() }) }}</span>
               </label>
             }
+            @if (optedOutInSource() > 0) {
+              <label class="option-row check-row">
+                <input type="checkbox" [ngModel]="includeOptedOut()" (ngModelChange)="setIncludeOptedOut($event)" />
+                <span class="option-label">{{ i18n.t('exportPage.includeOptedOut', { count: optedOutInSource() }) }}</span>
+              </label>
+            }
             @if (!filterOn()) {
               <p class="ui-faint">{{ i18n.t('exportPage.filterOffHint') }}</p>
             } @else {
@@ -184,6 +193,31 @@ const FILE_PREVIEW_LIMIT = 6;
                   <input type="checkbox" [ngModel]="excludeUnanswered()" (ngModelChange)="setExcludeUnanswered($event)" />
                   <span class="option-label">{{ i18n.t('exportPage.excludeUnanswered') }}</span>
                 </label>
+                @if (feedbackChips().length > 0) {
+                  <div class="sub-head">
+                    <span class="ui-label">{{ i18n.t('exportPage.feedbackTitle') }}</span>
+                    @if (hasFeedbackFilters()) {
+                      <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" (click)="clearFeedbackFilters()">{{ i18n.t('exportPage.feedbackClear') }}</button>
+                    }
+                  </div>
+                  <p class="ui-faint">{{ i18n.t('exportPage.feedbackHint') }}</p>
+                  <div class="ui-chip-row">
+                    @for (c of feedbackChips(); track c.tag) {
+                      <button
+                        type="button"
+                        class="ui-chip"
+                        [class.ui-chip-good]="c.mode === 'include'"
+                        [class.ui-chip-bad]="c.mode === 'exclude'"
+                        [attr.aria-label]="feedbackChipLabel(c.tag, c.mode)"
+                        [title]="feedbackChipLabel(c.tag, c.mode)"
+                        (click)="cycleFeedbackFilter(c.tag)"
+                      >
+                        @if (c.mode === 'include') { <app-icon name="plus" size="12" /> } @else if (c.mode === 'exclude') { <app-icon name="minus" size="12" /> }
+                        {{ feedbackTagLabel(c.tag) }} · {{ c.count }}
+                      </button>
+                    }
+                  </div>
+                }
                 @if (selectedAttemptRows().length > 0) {
                   <div class="sub-head"><span class="ui-label">{{ i18n.t('exportPage.rangeTitle') }}</span></div>
                   <p class="ui-faint">{{ i18n.t('exportPage.rangeHint') }}</p>
@@ -268,6 +302,14 @@ const FILE_PREVIEW_LIMIT = 6;
               <label class="option-row check-row">
                 <input type="checkbox" [ngModel]="includeAnswers()" (ngModelChange)="includeAnswers.set($event)" />
                 <span class="option-label">{{ i18n.t('exportPage.includeMyAnswer') }}</span>
+              </label>
+              <label class="option-row check-row">
+                <input type="checkbox" [ngModel]="includeFeedback()" (ngModelChange)="includeFeedback.set($event)" />
+                <span class="option-label">{{ i18n.t('exportPage.includeFeedback') }}</span>
+              </label>
+              <label class="option-row check-row">
+                <input type="checkbox" [ngModel]="includeNote()" (ngModelChange)="includeNote.set($event)" />
+                <span class="option-label">{{ i18n.t('exportPage.includeNote') }}</span>
               </label>
             }
           </section>
@@ -519,6 +561,10 @@ export class ExportComponent {
     includeDisregarded: this.includeDisregarded(),
     attemptRanges: { ...this.attemptRanges() },
     filePrefix: this.filePrefix(),
+    feedbackFilters: { ...this.feedbackFilters() },
+    includeFeedback: this.includeFeedback(),
+    includeNote: this.includeNote(),
+    includeOptedOut: this.includeOptedOut(),
   }));
 
   private applyPreset(p: ExportPreset): void {
@@ -537,6 +583,10 @@ export class ExportComponent {
     this.includeDisregarded.set(!!p.includeDisregarded);
     this.attemptRanges.set({ ...(p.attemptRanges ?? {}) });
     this.filePrefix.set(p.filePrefix ?? '');
+    this.feedbackFilters.set(cleanFeedbackFilters(p.feedbackFilters));
+    this.includeFeedback.set(p.includeFeedback ?? true);
+    this.includeNote.set(!!p.includeNote);
+    this.includeOptedOut.set(!!p.includeOptedOut);
     this.manual.set(null);
   }
 
@@ -587,6 +637,10 @@ export class ExportComponent {
   protected readonly excludeUnanswered = signal(false);
   /** Include questions marked as not counting (Question.disregarded); off by default. */
   protected readonly includeDisregarded = signal(false);
+  /** Mock exams source: include the questions the student chose to leave out of exports. */
+  protected readonly includeOptedOut = signal(false);
+  /** Mock exams source: per self-assessment tag, add or drop matching questions. */
+  protected readonly feedbackFilters = signal<Readonly<Partial<Record<FeedbackTag, FeedbackFilterMode>>>>({});
   /** Mock exams source: question range per attempt, in that attempt's own numbering. */
   protected readonly attemptRanges = signal<Readonly<Record<string, { from: number | null; to: number | null }>>>({});
   /** Hand-picked question ids; null = follow the filters. Cleared whenever an upstream choice changes. */
@@ -597,6 +651,9 @@ export class ExportComponent {
   protected readonly maxPerFile = signal(25);
   protected readonly splitByDomain = signal(false);
   protected readonly includeAnswers = signal(false);
+  /** Write the student's self-assessment into each question; on by default, it only adds text where one exists. */
+  protected readonly includeFeedback = signal(true);
+  protected readonly includeNote = signal(false);
   /** As typed; sanitized when used. Empty = the app's standard file names. */
   protected readonly filePrefix = signal('');
 
@@ -638,10 +695,32 @@ export class ExportComponent {
 
   protected readonly disregardedInSource = computed(() => this.sourcePool().filter((q) => this.isDisregardedHere(q)).length);
 
+  /** Like disregarded questions, the ones the student chose to leave out stay
+   * out whether or not the other filters are on, unless asked for. */
+  private isOptedOutHere(q: Question): boolean {
+    return this.source() === 'attempts' && optedOut(this.entryById().get(q.id));
+  }
+
+  protected readonly optedOutInSource = computed(() => this.sourcePool().filter((q) => this.isOptedOutHere(q)).length);
+
   protected readonly pool = computed<Question[]>(() => {
-    const pool = this.sourcePool();
-    return this.includeDisregarded() ? pool : pool.filter((q) => !this.isDisregardedHere(q));
+    let pool = this.sourcePool();
+    if (!this.includeDisregarded()) pool = pool.filter((q) => !this.isDisregardedHere(q));
+    if (!this.includeOptedOut()) pool = pool.filter((q) => !this.isOptedOutHere(q));
+    return pool;
   });
+
+  /** Tags present in the pool (plus any active one), with how many questions carry each. */
+  protected readonly feedbackChips = computed(() => {
+    if (this.source() !== 'attempts') return [];
+    const counts = new Map<FeedbackTag, number>();
+    for (const q of this.pool()) {
+      for (const t of feedbackTags(this.entryById().get(q.id)?.feedback)) counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    const filters = this.feedbackFilters();
+    return FEEDBACK_TAGS.filter((t) => counts.has(t) || filters[t]).map((tag) => ({ tag, count: counts.get(tag) ?? 0, mode: filters[tag] ?? null }));
+  });
+  protected readonly hasFeedbackFilters = computed(() => Object.keys(this.feedbackFilters()).length > 0);
 
   /** Pool narrowed by the status select (wrong / flagged / starred). */
   private readonly statusFiltered = computed(() => {
@@ -649,10 +728,11 @@ export class ExportComponent {
     if (!this.filterOn()) return pool;
     if (this.source() === 'banks') return this.bankFilter() === 'starred' ? pool.filter(isStarred) : pool;
     const filter = this.attemptFilter();
+    const feedback = this.feedbackFilters();
     const entries = this.entryById();
     return pool.filter((q) => {
       const entry = entries.get(q.id);
-      return !!entry && matchesAttemptFilter(entry, filter);
+      return !!entry && matchesFeedbackFilters(entry, matchesAttemptFilter(entry, filter), feedback);
     });
   });
 
@@ -753,6 +833,36 @@ export class ExportComponent {
   setIncludeDisregarded(value: boolean): void {
     this.includeDisregarded.set(value);
     this.resetDownstream();
+  }
+
+  setIncludeOptedOut(value: boolean): void {
+    this.includeOptedOut.set(value);
+    this.resetDownstream();
+  }
+
+  /** Neutral, then include, then exclude, then neutral again. */
+  cycleFeedbackFilter(tag: FeedbackTag): void {
+    const current = this.feedbackFilters()[tag];
+    const next: FeedbackFilterMode | undefined = !current ? 'include' : current === 'include' ? 'exclude' : undefined;
+    this.feedbackFilters.update((all) => {
+      const { [tag]: _old, ...rest } = all;
+      return next ? { ...rest, [tag]: next } : rest;
+    });
+    this.resetDownstream();
+  }
+
+  clearFeedbackFilters(): void {
+    this.feedbackFilters.set({});
+    this.resetDownstream();
+  }
+
+  feedbackTagLabel(tag: FeedbackTag): string {
+    return (ANSWER_CONFIDENCES as readonly string[]).includes(tag) ? this.i18n.t(`feedback.confidence_${tag}`) : this.i18n.t(`feedback.cause_${tag}`);
+  }
+
+  feedbackChipLabel(tag: FeedbackTag, mode: FeedbackFilterMode | null): string {
+    const state = mode === 'include' ? 'exportPage.feedbackStateInclude' : mode === 'exclude' ? 'exportPage.feedbackStateExclude' : 'exportPage.feedbackStateNeutral';
+    return `${this.feedbackTagLabel(tag)}: ${this.i18n.t(state)}`;
   }
 
   setExcludeUnanswered(value: boolean): void {
@@ -858,7 +968,8 @@ export class ExportComponent {
     const files = this.files();
     if (files.length === 0) return;
     const pack = this.packs.activePack();
-    const appendix = this.source() === 'attempts' && this.includeAnswers() ? this.answerAppendix() : undefined;
+    const appendix =
+      this.source() === 'attempts' && (this.includeAnswers() || this.includeFeedback() || this.includeNote()) ? this.answerAppendix() : undefined;
     const source = this.exportSource();
 
     if (files.length === 1) {
@@ -928,13 +1039,22 @@ export class ExportComponent {
     return domains.length + extra.indexOf(domain) + 1;
   }
 
-  /** "#### Student performance" block per question: the right answer and how the student fared in each mock exam it appeared in. */
+  /** Per question, each block that was asked for and has content:
+   * "#### Student performance" (the right answer and how the student fared in
+   * each mock exam it appeared in), "#### Student self-assessment" (what they
+   * said about it) and "#### Student note" (their own note, verbatim). */
   private answerAppendix(): Map<string, string> {
     const map = new Map<string, string>();
     for (const q of this.finalQuestions()) {
       const entry = this.entryById().get(q.id);
       if (!entry) continue;
-      map.set(q.id, ['#### Student performance', '', describeAnswerResult(correctLetters(q), entry.answers)].join('\n'));
+      const blocks: string[] = [];
+      if (this.includeAnswers()) blocks.push(`#### Student performance\n\n${describeAnswerResult(correctLetters(q), entry.answers)}`);
+      const feedback = this.includeFeedback() ? describeSelfAssessment(entry.answers) : '';
+      if (feedback) blocks.push(`#### Student self-assessment\n\n${feedback}`);
+      const note = this.includeNote() ? describeNotes(entry.answers) : '';
+      if (note) blocks.push(`#### Student note\n\n${note}`);
+      if (blocks.length) map.set(q.id, blocks.join('\n\n'));
     }
     return map;
   }
@@ -947,6 +1067,16 @@ export class ExportComponent {
     for (const n of counts.keys()) if (!order.includes(n)) order.push(n);
     return order.map((name) => ({ name, count: counts.get(name)! }));
   }
+}
+
+/** Keeps only known tags and modes from a stored preset. */
+function cleanFeedbackFilters(stored: Record<string, FeedbackFilterMode> | undefined): Partial<Record<FeedbackTag, FeedbackFilterMode>> {
+  const out: Partial<Record<FeedbackTag, FeedbackFilterMode>> = {};
+  for (const tag of FEEDBACK_TAGS) {
+    const mode = stored?.[tag];
+    if (mode === 'include' || mode === 'exclude') out[tag] = mode;
+  }
+  return out;
 }
 
 /** An answer's score; an exam-mode attempt still in progress has not been

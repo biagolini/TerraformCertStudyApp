@@ -57,7 +57,8 @@ export class QuizAttemptsService {
     return this.storage.saveAttempt(attempt);
   }
 
-  /** Explicit discard of an in-progress session (setup-screen "Discard" action). */
+  /** Permanently deletes an attempt: an in-progress session (setup-screen
+   * "Discard") or a finished one (delete in Quiz history and Performance). */
   async discard(attempt: QuizAttempt): Promise<boolean> {
     const ok = await this.storage.deleteAttempt(attempt);
     if (ok) {

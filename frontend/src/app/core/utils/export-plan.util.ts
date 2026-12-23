@@ -2,7 +2,8 @@ import { Question } from '../models/question.model';
 import { QuizAttempt, QuizAttemptAnswer } from '../models/quiz-attempt.model';
 import { buildBatches } from './file-splitter.util';
 import { toSourceLetters } from './alternative-shuffle.util';
-import { ExportAttemptFilter } from '../models/export-preset.model';
+import { ExportAttemptFilter, FeedbackFilterMode } from '../models/export-preset.model';
+import { AnswerFeedback, FeedbackTag, feedbackTags } from '../models/answer-feedback.model';
 
 /** Which questions of the chosen mock exams to export. "Wrong" is anything
  * below full marks — partial credit and unanswered questions count as wrong. */
@@ -19,8 +20,21 @@ export interface AttemptQuestionEntry {
   flagged: boolean;
   /** Marked as not counting in at least one of the chosen attempts. */
   excluded?: boolean;
+  /** Self-assessment of the most recent chosen attempt that has one, with
+   * doubt letters as in the bank. Filters and the export decision read it. */
+  feedback?: AnswerFeedback;
   /** Every answer given to it across the chosen attempts, oldest first. */
-  answers: { attemptId: string; at: number; selected: string[]; score: number }[];
+  answers: AttemptAnswerEntry[];
+}
+
+export interface AttemptAnswerEntry {
+  attemptId: string;
+  at: number;
+  selected: string[];
+  score: number;
+  /** Doubt letters already in bank letters. */
+  feedback?: AnswerFeedback;
+  note?: string;
 }
 
 export function isWrongScore(score: number): boolean {
@@ -77,7 +91,20 @@ export function collectAttemptQuestions(attempts: readonly QuizAttempt[], option
       entry.excluded ||= a.excluded === true;
       // Letters as in the bank, not as shown in a shuffled attempt.
       const selected = toSourceLetters(a.selected, a.alternativesSnapshot ?? []);
-      entry.answers.push({ attemptId: attempt.id, at: attempt.finishedAt ?? attempt.startedAt, selected, score });
+      const feedback = a.feedback
+        ? { ...a.feedback, ...(a.feedback.doubtLetters ? { doubtLetters: toSourceLetters(a.feedback.doubtLetters, a.alternativesSnapshot ?? []) } : {}) }
+        : undefined;
+      // Attempts are walked oldest first, so the last one seen is the most recent.
+      if (feedback) entry.feedback = feedback;
+      const note = a.note?.trim();
+      entry.answers.push({
+        attemptId: attempt.id,
+        at: attempt.finishedAt ?? attempt.startedAt,
+        selected,
+        score,
+        ...(feedback ? { feedback } : {}),
+        ...(note ? { note } : {}),
+      });
     });
   }
   return [...byId.values()];
@@ -94,6 +121,30 @@ export function matchesAttemptFilter(entry: Pick<AttemptQuestionEntry, 'wrong' |
     default:
       return true;
   }
+}
+
+/** The student chose to leave this question out of exports. */
+export function optedOut(entry: Pick<AttemptQuestionEntry, 'feedback'> | undefined): boolean {
+  return entry?.feedback?.exportDecision === 'exclude';
+}
+
+/**
+ * Applies the self-assessment on top of the status filter (`baseMatch`):
+ * the student's own "include" always wins; a tag set to exclude drops the
+ * question (a trap already understood need not take podcast time); a tag set
+ * to include adds it even when the status filter would not (a lucky guess is
+ * still something to study). Exclude beats include when both match.
+ */
+export function matchesFeedbackFilters(
+  entry: Pick<AttemptQuestionEntry, 'feedback'>,
+  baseMatch: boolean,
+  filters: Readonly<Partial<Record<FeedbackTag, FeedbackFilterMode>>>,
+): boolean {
+  if (entry.feedback?.exportDecision === 'include') return true;
+  const tags = feedbackTags(entry.feedback);
+  if (tags.some((t) => filters[t] === 'exclude')) return false;
+  if (tags.some((t) => filters[t] === 'include')) return true;
+  return baseMatch;
 }
 
 export interface ExportSplit {

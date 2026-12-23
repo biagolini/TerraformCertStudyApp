@@ -19,6 +19,7 @@ import { ProfilePageComponent } from './features/profile/profile-page.component'
 import { QuizComponent } from './features/quiz/quiz.component';
 import { SettingsPageComponent } from './features/settings/settings-page.component';
 import { ImportExamComponent } from './features/import-exam/import-exam.component';
+import { CertificationDialogComponent } from './features/packs/certification-dialog.component';
 
 /**
  * Render smoke tests for the certification-centric pages: each page is
@@ -192,6 +193,47 @@ describe('page smoke tests', () => {
     const f = await render(ImportExamComponent, { packId: 'p1', bankId: 'b1' });
     expect(f.nativeElement.textContent).not.toContain('How does the material come?');
     expect(f.nativeElement.textContent).toContain('Upload file');
+  });
+
+  it('Home hides an archived certification until "Show archived", then shows it muted', async () => {
+    const storage = TestBed.inject(StorageService) as unknown as Record<string, { set(v: unknown): void }>;
+    storage['_packs'].set([pack, { ...pack, id: 'p2', code: 'OLD-01', name: 'Archived Sample', archivedAt: NOW }]);
+    TestBed.tick();
+    const f = await render(HomePageComponent);
+    const root = f.nativeElement as HTMLElement;
+    expect(root.textContent).not.toContain('Archived Sample');
+    const toggle = [...root.querySelectorAll('button')].find((b) => b.textContent?.includes('Show archived (1)'));
+    expect(toggle).toBeTruthy();
+    toggle!.click();
+    f.detectChanges();
+    expect(root.querySelector('.study.archived')?.textContent).toContain('Archived Sample');
+  });
+
+  it('the certification dialog of an archived certification is read-only with Unarchive', async () => {
+    const archived = { ...pack, archivedAt: NOW };
+    const storage = TestBed.inject(StorageService) as unknown as Record<string, { set(v: unknown): void }>;
+    storage['_packs'].set([archived]);
+    TestBed.tick();
+    const f = await render(CertificationDialogComponent, { pack: archived });
+    const root = f.nativeElement as HTMLElement;
+    expect(root.querySelector('fieldset.fields')?.hasAttribute('disabled')).toBe(true);
+    const labels = [...root.querySelectorAll('.ui-modal-foot button')].map((b) => b.textContent?.trim());
+    expect(labels).toEqual(['Close', 'Unarchive']);
+  });
+
+  it('the certification dialog of an active certification ends with Archive', async () => {
+    const f = await render(CertificationDialogComponent, { pack });
+    const labels = [...(f.nativeElement as HTMLElement).querySelectorAll('.ui-modal-foot button')].map((b) => b.textContent?.trim());
+    expect(labels).toContain('Archive');
+    expect((f.nativeElement as HTMLElement).querySelector('fieldset.fields')?.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('an archived workspace still opens, with the read-only notice', async () => {
+    const storage = TestBed.inject(StorageService) as unknown as Record<string, { set(v: unknown): void }>;
+    storage['_packs'].set([{ ...pack, archivedAt: NOW }]);
+    TestBed.tick();
+    const f = await render(ExamWorkspaceComponent, { packId: 'p1' });
+    expect((f.nativeElement as HTMLElement).querySelector('.archived-banner')?.textContent).toContain('This certification is archived');
   });
 
   it('workspace shows identity and tabs', async () => {

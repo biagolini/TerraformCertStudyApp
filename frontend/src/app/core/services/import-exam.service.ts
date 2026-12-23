@@ -100,6 +100,7 @@ export class ImportExamService {
         }),
       });
       if (!createRes.ok) {
+        void this.storage.checkArchived(createRes);
         const body = await createRes.json().catch(() => ({}) as { error?: string });
         return { error: body.error || 'Failed to start the upload.' };
       }
@@ -123,6 +124,7 @@ export class ImportExamService {
           body: JSON.stringify({ filename: key.file.name, kind: key.kind }),
         });
         if (!res.ok) {
+          void this.storage.checkArchived(res);
           const body = await res.json().catch(() => ({}) as { error?: string });
           return { error: body.error || 'Failed to add the answer key.' };
         }
@@ -161,7 +163,7 @@ export class ImportExamService {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ modelId }),
-        }),
+        }).then((res) => this.storage.checkArchived(res)),
       ),
     );
     await this.refreshJobs();
@@ -179,6 +181,7 @@ export class ImportExamService {
       body: JSON.stringify({ expectedQuestions }),
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to update.' };
     }
@@ -198,6 +201,7 @@ export class ImportExamService {
       body: JSON.stringify({ versionId }),
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to apply the answer key.' };
     }
@@ -212,6 +216,7 @@ export class ImportExamService {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
+      void this.storage.checkArchived(res);
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Failed to open the original file.' };
     }
@@ -230,7 +235,7 @@ export class ImportExamService {
         fetch(`${this.apiUrl}/data/imports/${id}`, {
           method: 'DELETE',
           headers: { Authorization: `Bearer ${token}` },
-        }),
+        }).then((res) => this.storage.checkArchived(res)),
       ),
     );
     await this.refreshJobs();

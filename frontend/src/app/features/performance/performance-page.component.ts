@@ -1,4 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { MatDialog } from '@angular/material/dialog';
+import { IconComponent } from '../../shared/components/icon.component';
+import { confirmDeleteAttempt } from '../quiz/confirm-delete-attempt';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
@@ -21,7 +24,7 @@ const CHART_PAD = 28;
   selector: 'app-performance-page',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule],
+  imports: [FormsModule, IconComponent],
   template: `
     <div class="ui-page">
       <header class="ui-page-head">
@@ -114,6 +117,9 @@ const CHART_PAD = 28;
               </select>
             </div>
           </div>
+          @if (deleteFailed()) {
+            <p class="delete-error" role="alert">{{ i18n.t('quizHistory.deleteFailed') }}</p>
+          }
           <div class="table-wrap">
             <table class="history">
               <thead>
@@ -138,7 +144,10 @@ const CHART_PAD = 28;
                     <td><span class="ui-chip" [class.ui-chip-good]="isPassed(a)" [class.ui-chip-bad]="!isPassed(a)">{{ isPassed(a) ? i18n.t('quizResults.pass') : i18n.t('quizResults.fail') }}</span></td>
                     <td class="mono">{{ a.answers.length - blank(a) }} / {{ blank(a) }}</td>
                     <td class="mono">{{ clock(duration(a)) }}</td>
-                    <td><button type="button" class="ui-btn ui-btn-sm" (click)="open(a)">{{ i18n.t('performance.open') }}</button></td>
+                    <td class="row-actions">
+                      <button type="button" class="ui-btn ui-btn-sm" (click)="open(a)">{{ i18n.t('performance.open') }}</button>
+                      <button type="button" class="ui-btn ui-btn-sm ui-btn-icon ui-btn-ghost" [disabled]="deleting() === a.id" [attr.aria-label]="i18n.t('quizHistory.delete')" [title]="i18n.t('quizHistory.delete')" (click)="onDelete(a)"><app-icon name="trash" size="14" /></button>
+                    </td>
                   </tr>
                 } @empty {
                   <tr><td colspan="8" class="ui-muted">{{ i18n.t('performance.noMatch') }}</td></tr>
@@ -269,6 +278,16 @@ const CHART_PAD = 28;
       .table-wrap {
         overflow-x: auto;
       }
+      .row-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--space-xs);
+      }
+      .delete-error {
+        margin: 0 0 var(--space-sm);
+        font-size: var(--font-size-sm);
+        color: var(--color-red);
+      }
       .history {
         width: 100%;
         border-collapse: collapse;
@@ -393,6 +412,22 @@ export class PerformancePageComponent {
   }
 
   /** Reopens the attempt in the mock-exam results view. */
+  private readonly dialog = inject(MatDialog);
+  /** Id of the attempt whose delete request is out. */
+  protected readonly deleting = signal<string | null>(null);
+  protected readonly deleteFailed = signal(false);
+
+  async onDelete(a: QuizAttempt): Promise<void> {
+    this.deleteFailed.set(false);
+    this.deleting.set(a.id);
+    try {
+      const outcome = await confirmDeleteAttempt({ dialog: this.dialog, i18n: this.i18n, attempts: this.attemptsService }, a, this.banksOf(a));
+      this.deleteFailed.set(outcome === 'failed');
+    } finally {
+      this.deleting.set(null);
+    }
+  }
+
   open(a: QuizAttempt): void {
     if (this.quiz.phase() === 'running') this.quiz.leave();
     this.quiz.viewAttempt(a);

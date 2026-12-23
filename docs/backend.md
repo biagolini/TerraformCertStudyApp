@@ -94,6 +94,9 @@ backend/
 | DELETE | `/data/scripts/{id}` | Delete a script |
 | PUT | `/data/chats/{id}` | Upsert a chat session |
 | DELETE | `/data/chats/{id}` | Delete a chat session |
+| PUT | `/data/attempts/{id}` | Upsert a mock-exam attempt (in-progress autosave and the finished record share one row, see `docs/dynamodb-schema.md`) |
+| DELETE | `/data/attempts/{id}?examSlug=&startedAt=` | Delete an attempt: discard a paused session, or remove a finished one from the history |
+| GET | `/data/attempts` | List the user's attempts, newest first (optional `?examSlug=`) |
 | GET | `/data/models` | List usable Bedrock models |
 | POST | `/data/imports` | Validates the pack and the target bank (`bankId`, must belong to the pack), creates an `IMPORTJOB#` record (`AWAITING_UPLOAD`), returns a presigned S3 PUT URL |
 | POST | `/data/imports/{id}/confirm-upload` | Marks a job `UPLOADED` once the browser's presigned PUT resolves |
@@ -104,6 +107,8 @@ backend/
 | GET | `/data/imports` | List the user's import jobs |
 | GET | `/data/assets/presign` | Presigned GET URL for one question image (`?key={jobId}/{questionId}/{filename}`) or note image (`?key=note/{noteId}/{filename}`) |
 | POST | `/data/assets/upload` | Presigned PUT URL for a single hand-attached image (Add ready-made / edit mode) — mints its own id for the `{jobId}/{questionId}/{filename}` key shape, since a manual image isn't tied to any import job |
+
+**Archived certifications.** A certification whose stored `PACK#` row has `archivedAt` set is read-only. A Flask `before_request` hook (`_reject_writes_to_archived_packs`) runs before every non-GET route and answers `409 {"error": "...", "code": "PACK_ARCHIVED"}` when the write targets an archived certification. It reads the certification from the request body for `PUT /data/banks|questions|scripts|chats|attempts/{id}` and `POST /data/imports`, and from the stored row for `DELETE /data/banks|questions|scripts|chats/{id}`, `POST /data/questions/{id}/correction`, `DELETE /data/attempts/{id}` and every write under `/data/imports/{id}/...`. On the certification itself, `PUT /data/packs/{id}` is refused unless it clears `archivedAt` (that write is the unarchive) and `DELETE /data/packs/{id}` is refused. Reads are never blocked. Not covered on purpose: notes (a note can show in several certifications), authors, settings, profile, the one-time `PUT /data` migration, and the hand-attached image presign (it is tied to no certification, and the question save that would use it is refused). The check costs one or two `GetItem` per write, which at this app's scale is negligible.
 
 **Question corrections.** `POST /data/questions/{id}/correction` takes `{ "question": {...} }` and never creates an item: it reads the stored row (404 when missing), checks the pasted question against it (every stored key present with the same type, no unknown keys, `id`/`packId`/`bankId`/`createdAt` unchanged, valid alternatives; 400 otherwise), then writes with `UpdateItem` under `attribute_exists(pk) AND #data = :old`, so a concurrent edit answers 409 instead of being overwritten. The id always comes from the URL. Fields the correction leaves out keep their stored value, and the Lambda sets `updatedAt` and `correctedByUser: true`. This is the only route that uses `dynamodb:UpdateItem`.
 

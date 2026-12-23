@@ -1,4 +1,5 @@
 import { DisregardControlComponent } from '../../shared/components/disregard-control.component';
+import { AnswerFeedbackComponent } from '../../shared/components/answer-feedback.component';
 import { SourcePdfService } from '../../core/services/source-pdf.service';
 import { SourceLinksComponent } from '../../shared/components/source-links.component';
 import { IconComponent } from '../../shared/components/icon.component';
@@ -30,7 +31,7 @@ import { QuestionCorrectionComponent } from './question-correction.component';
 @Component({
   selector: 'app-quiz-runner',
   standalone: true,
-  imports: [IconComponent, AiDisclaimerComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, FormsModule, TutorDialogComponent, SummaryNotePickerComponent, QuestionCorrectionComponent, SourceLinksComponent, DisregardControlComponent],
+  imports: [IconComponent, AiDisclaimerComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, FormsModule, TutorDialogComponent, SummaryNotePickerComponent, QuestionCorrectionComponent, SourceLinksComponent, DisregardControlComponent, AnswerFeedbackComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (question(); as q) {
@@ -207,13 +208,52 @@ import { QuestionCorrectionComponent } from './question-correction.component';
           <p class="translate-error" role="alert">{{ translateError() }}</p>
         }
         @if (noteOpen()) {
-          <textarea
-            class="ui-input"
-            [ngModel]="annotations().note"
-            (ngModelChange)="quiz.setNote($event)"
-            [placeholder]="i18n.t('quizRunner.notePlaceholder')"
-            rows="3"
-          ></textarea>
+          <div class="note-box">
+            <textarea
+              class="ui-input"
+              [ngModel]="annotations().note"
+              (ngModelChange)="onNoteInput($event)"
+              [placeholder]="i18n.t('quizRunner.notePlaceholder')"
+              rows="3"
+            ></textarea>
+            <!-- Notes also save on their own a few seconds after typing stops;
+                 the button is for knowing for sure. Disabled while the request
+                 is out and whenever the server already has this exact text. -->
+            <div class="note-actions">
+              <button type="button" class="ui-btn ui-btn-sm" [disabled]="quiz.noteSaving() || !quiz.currentNoteUnsaved()" (click)="onSaveNote()">
+                {{ quiz.noteSaving() ? i18n.t('quizRunner.noteSaving') : i18n.t('quizRunner.noteSave') }}
+              </button>
+              @if (noteSaveError()) {
+                <span class="note-error" role="alert">{{ i18n.t('quizRunner.noteSaveError') }}</span>
+              } @else if (!quiz.noteSaving() && !quiz.currentNoteUnsaved() && annotations().note) {
+                <span class="ui-faint note-saved" role="status"><app-icon name="check" size="14" /> {{ i18n.t('quizRunner.noteSaved') }}</span>
+              }
+            </div>
+          </div>
+        }
+
+        <!-- Feedback area, under the toolbar so it stays put while the revealed
+             comments make the page longer, and next to "Next" and the note.
+             The self-assessment waits for the result (instant mode only; a
+             strict exam asks for it on the results screen). "Disregard"
+             follows it there, but a strict exam never reveals anything in the
+             runner and cannot be rescored afterwards, so there it stays visible. -->
+        @if (!quiz.paused() && (showFeedback() || !isInstant())) {
+          <div class="feedback-area">
+            @if (showFeedback()) {
+              <!-- Keyed by question so its folded state starts over each time. -->
+              @for (key of [q.id]; track key) {
+                <app-answer-feedback
+                  [feedback]="quiz.currentFeedback()"
+                  [correct]="answer().correct"
+                  [letters]="letters(q)"
+                  [selected]="answer().selected"
+                  (changed)="quiz.updateCurrentFeedback($event)"
+                />
+              }
+            }
+            <app-disregard-control [reason]="quiz.isCurrentExcluded() ? (q.disregarded ?? 'other') : null" (changed)="quiz.setCurrentDisregarded($event)" />
+          </div>
         }
 
         @if (showTimeUpDialog()) {
@@ -389,13 +429,16 @@ import { QuestionCorrectionComponent } from './question-correction.component';
               />
             }
 
-            <app-disregard-control [reason]="quiz.isCurrentExcluded() ? (q.disregarded ?? 'other') : null" (changed)="quiz.setCurrentDisregarded($event)" />
-            <app-question-correction [question]="q" />
+            <!-- The correction panel copies the question with its answer key, so
+                 it waits until the answer is revealed (strict exam: results screen). -->
+            @if (showFeedback()) {
+              <app-question-correction [question]="q" />
+            }
 
             <div class="runner-actions">
               <button type="button" class="ui-btn" [disabled]="progress().index === 0" (click)="quiz.previous()">{{ i18n.t('importReview.previous') }}</button>
               <button type="button" class="ui-btn flag-btn" [class.active]="quiz.isCurrentFlagged()" (click)="quiz.toggleReviewFlag()">
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 3v18M6 4h11l-3 4 3 4H6"/></svg>
+                <app-icon name="flag" size="16" />
                 <span>{{ quiz.isCurrentFlagged() ? i18n.t('quizRunner.unmark') : i18n.t('quizRunner.markForReview') }}</span>
               </button>
               <span class="spacer"></span>
@@ -604,6 +647,10 @@ import { QuestionCorrectionComponent } from './question-correction.component';
        * on a narrow phone screen, and frees up more vertical room for the
        * question itself. */
       .annotate-toolbar { display: flex; flex-direction: column; gap: var(--space-xs); }
+      .note-box, .feedback-area { display: flex; flex-direction: column; gap: var(--space-sm); }
+      .note-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+      .note-saved { display: inline-flex; align-items: center; gap: 4px; font-size: var(--font-size-sm); }
+      .note-error { font-size: var(--font-size-sm); color: var(--color-red); }
       /* Always sticky, so the browser pins it the moment its top edge reaches the
        * header and releases it when scrolling back up. Turning sticky on only
        * after a sentinel left the viewport let the first row slide under the
@@ -938,6 +985,9 @@ export class QuizRunnerComponent {
   }
   protected readonly isLast = computed(() => this.progress().index === this.progress().total - 1);
   protected readonly showFeedback = computed(() => this.isInstant() && this.answer().checked);
+  protected letters(q: Question): string[] {
+    return q.alternatives.map((a) => a.letter);
+  }
   protected readonly progressPct = computed(() => {
     const { index, total } = this.progress();
     return total === 0 ? 0 : (index / total) * 100;
@@ -1008,6 +1058,19 @@ export class QuizRunnerComponent {
     event.preventDefault();
   }
 
+  protected readonly noteSaveError = signal(false);
+
+  onNoteInput(text: string): void {
+    this.noteSaveError.set(false);
+    this.quiz.setNote(text);
+  }
+
+  async onSaveNote(): Promise<void> {
+    this.noteSaveError.set(false);
+    const ok = await this.quiz.saveNow();
+    this.noteSaveError.set(!ok);
+  }
+
   onNoteToggleClick(): void {
     this.log('clicked "Note" button');
     this.noteOpen.set(!this.noteOpen());
@@ -1015,6 +1078,11 @@ export class QuizRunnerComponent {
 
   constructor() {
     const destroyRef = inject(DestroyRef);
+    // A save error belongs to the question it was shown on.
+    effect(() => {
+      this.question()?.id;
+      untracked(() => this.noteSaveError.set(false));
+    });
     destroyRef.onDestroy(() => {
       if (this.verdictTimer) clearTimeout(this.verdictTimer);
     });
