@@ -73,6 +73,17 @@ resource "aws_lambda_function" "import_extract" {
   depends_on = [null_resource.lambda_import_extract_build]
 }
 
+# --- Single-question re-extract runs as an async invoke from the data Lambda ---
+# Lambda retries a failed async invocation twice by default. The handler
+# catches every error and writes a FAILED draft, so a retry would only follow
+# a hard timeout, where it would repeat a slow, billed Bedrock call the user
+# did not ask for. The user can click re-extract again instead.
+
+resource "aws_lambda_function_event_invoke_config" "import_extract" {
+  function_name          = aws_lambda_function.import_extract.function_name
+  maximum_retry_attempts = 0
+}
+
 resource "aws_iam_role" "lambda_import_extract" {
   name = "${var.project_prefix}-lambda-import-extract-role"
 

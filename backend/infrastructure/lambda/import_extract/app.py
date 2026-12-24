@@ -38,7 +38,8 @@ import uuid
 
 import boto3
 from aws_xray_sdk.core import patch_all
-from botocore.exceptions import ClientError
+from botocore.config import Config
+from botocore.exceptions import ClientError, ConnectionClosedError, ReadTimeoutError
 
 patch_all()
 
@@ -92,7 +93,19 @@ import_drafts_table = dynamodb.Table(IMPORT_DRAFTS_TABLE_NAME)
 # see docs/dynamodb-schema.md and aws_dynamodb.tf's comment.
 costs_table = dynamodb.Table(COSTS_TABLE_NAME)
 s3 = boto3.client("s3")
-bedrock = boto3.client("bedrock-runtime")
+# botocore's default 60 s read timeout is too short for a vision + forced
+# tool-use Converse call on the larger models: a question with two images on
+# Nova Pro failed with "Read timeout on endpoint URL" (observed Lambda runs
+# reach ~130 s). 120 s per call leaves room for one timeout retry (see
+# _converse_with_retry) inside the 300 s Lambda timeout. botocore's own
+# retries are off so that loop is the single place retries are counted.
+bedrock = boto3.client(
+    "bedrock-runtime",
+    config=Config(connect_timeout=10, read_timeout=120, retries={"max_attempts": 1, "mode": "standard"}),
+)
+# One retry after a read timeout, not MAX_CONVERSE_ATTEMPTS: two 120 s waits
+# already use most of the Lambda's 300 s.
+MAX_TIMEOUT_RETRIES = 1
 
 MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
 VALID_IMAGE_TARGETS = {"stem", "alternativeText", "alternativeComment", "generalComment", "unplaced"}
@@ -623,9 +636,16 @@ def _normalize_language_code(raw_language):
 
 def _converse_with_retry(**kwargs):
     last_error = None
+    timeout_retries = 0
     for attempt in range(MAX_CONVERSE_ATTEMPTS):
         try:
             return bedrock.converse(**kwargs)
+        except (ReadTimeoutError, ConnectionClosedError) as e:
+            # A slow call is usually slow again, so retry it only once.
+            last_error = e
+            if timeout_retries >= MAX_TIMEOUT_RETRIES:
+                raise
+            timeout_retries += 1
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "")
             last_error = e

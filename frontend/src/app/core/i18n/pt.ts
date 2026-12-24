@@ -459,6 +459,7 @@ export const PT: Record<string, string> = {
   'importDraft.reExtractedCount': 'reextraída {{count}}×',
   'importDraft.hintPlaceholder': "O que está errado? (opcional) ex.: 'a resposta correta é C, não B'",
   'importDraft.reExtracting': 'Reextraindo…',
+  'importDraft.reExtractSlow': 'A reextração está demorando mais que o esperado. Recarregue a página em alguns minutos para ver o resultado.',
   'importDraft.reExtract': 'Reextrair',
   'importDraft.explanationFailed': 'Falha ao gerar explicação: {{error}}',
   'importDraft.showLogs': 'Mostrar logs',

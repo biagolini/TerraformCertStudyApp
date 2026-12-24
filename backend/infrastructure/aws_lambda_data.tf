@@ -69,6 +69,7 @@ resource "aws_lambda_function" "data" {
       IMPORT_DRAFTS_TABLE_NAME         = aws_dynamodb_table.import_drafts.name
       COSTS_TABLE_NAME                 = aws_dynamodb_table.costs.name
       ASSETS_BUCKET_NAME               = aws_s3_bucket.assets.id
+      SNAPSHOTS_BUCKET_NAME            = aws_s3_bucket.snapshots.id
       IMPORT_STATE_MACHINE_ARN         = aws_sfn_state_machine.import_exam.arn
       IMPORT_EXPLAIN_STATE_MACHINE_ARN = aws_sfn_state_machine.import_exam_explain.arn
       IMPORT_EXTRACT_LAMBDA_ARN        = aws_lambda_function.import_extract.arn
@@ -231,6 +232,24 @@ resource "aws_iam_role_policy" "lambda_data_s3_assets" {
         }
       },
     ]
+  })
+}
+
+# --- GET /data snapshot: write the gzip dataset, presign a GET for it ---
+# (see aws_s3_snapshots.tf). The presigned URL is signed with this role, so
+# GetObject is needed even though the Lambda never reads the object itself.
+
+resource "aws_iam_role_policy" "lambda_data_s3_snapshots" {
+  name = "${var.project_prefix}-lambda-data-s3-snapshots"
+  role = aws_iam_role.lambda_data.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["s3:PutObject", "s3:GetObject"]
+      Resource = "${aws_s3_bucket.snapshots.arn}/snapshots/*"
+    }]
   })
 }
 

@@ -1,6 +1,8 @@
 """Cert Study Assistant — CRUD Lambda for DynamoDB user data."""
 
 import base64
+import gzip
+import hashlib
 import json
 import os
 import re
@@ -23,6 +25,7 @@ QUIZ_ATTEMPTS_TABLE_NAME = os.environ.get("QUIZ_ATTEMPTS_TABLE_NAME", "cert-stud
 IMPORT_DRAFTS_TABLE_NAME = os.environ.get("IMPORT_DRAFTS_TABLE_NAME", "cert-stud-import-drafts")
 COSTS_TABLE_NAME = os.environ.get("COSTS_TABLE_NAME", "cert-stud-costs")
 ASSETS_BUCKET_NAME = os.environ.get("ASSETS_BUCKET_NAME", "cert-stud-assets")
+SNAPSHOTS_BUCKET_NAME = os.environ.get("SNAPSHOTS_BUCKET_NAME", "cert-stud-snapshots")
 IMPORT_STATE_MACHINE_ARN = os.environ.get("IMPORT_STATE_MACHINE_ARN", "")
 IMPORT_EXPLAIN_STATE_MACHINE_ARN = os.environ.get("IMPORT_EXPLAIN_STATE_MACHINE_ARN", "")
 IMPORT_EXTRACT_LAMBDA_ARN = os.environ.get("IMPORT_EXTRACT_LAMBDA_ARN", "")
@@ -402,7 +405,48 @@ def get_all():
         data = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
         result["questions"].append(data)
 
-    return _json(result)
+    return _snapshot_response(pk, result)
+
+
+# Presigned snapshot URL lifetime. The browser fetches it right away, so a few
+# minutes only has to cover a slow connection.
+SNAPSHOT_URL_TTL_SECONDS = 300
+
+
+def _snapshot_response(pk, result):
+    """Hand the dataset to the browser through S3 instead of the response body.
+
+    A buffered Lambda response is capped at 6 MB (hard limit), and the
+    questions table alone passed that, so every login failed with 413. The
+    dataset is written gzip-compressed to the snapshots bucket and the reply
+    carries only a presigned GET; S3 serves it with Content-Encoding: gzip,
+    which the browser decodes on its own.
+
+    `etag` is a hash of the serialized dataset. The client sends back the one
+    it last applied as `?since=`; when nothing changed, the reply is just
+    {"unchanged": true}, with no S3 write and no download. That keeps the
+    focus-triggered refresh (every tab switch after 20 s) cheap.
+    """
+    body = json.dumps(result, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    etag = hashlib.sha256(body).hexdigest()[:32]
+    if request.args.get("since") == etag:
+        return _json({"unchanged": True, "etag": etag})
+
+    key = f"snapshots/{pk.removeprefix('USER#')}/data.json.gz"
+    s3.put_object(
+        Bucket=SNAPSHOTS_BUCKET_NAME,
+        Key=key,
+        Body=gzip.compress(body, compresslevel=6),
+        ContentType="application/json",
+        ContentEncoding="gzip",
+        CacheControl="no-store",
+    )
+    url = s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": SNAPSHOTS_BUCKET_NAME, "Key": key},
+        ExpiresIn=SNAPSHOT_URL_TTL_SECONDS,
+    )
+    return _json({"url": url, "etag": etag})
 
 
 @app.route("/data", methods=["PUT"])
@@ -803,7 +847,14 @@ def put_question(item_id):
         return _error("Unauthorized", 401)
     data = request.get_json(force=True) or {}
     data["id"] = item_id
-    questions_table.put_item(Item={"pk": pk, "sk": f"QUESTION#{item_id}", "data": json.dumps(data)})
+    key = {"pk": pk, "sk": f"QUESTION#{item_id}"}
+    previous = questions_table.get_item(Key=key).get("Item")
+    questions_table.put_item(Item={**key, "data": json.dumps(data)})
+    if previous:
+        old = json.loads(previous["data"]) if isinstance(previous.get("data"), str) else previous.get("data", {})
+        sub = pk.removeprefix("USER#")
+        candidates = (_question_image_keys(old) | _own_image_folder_keys(sub, item_id)) - _question_image_keys(data)
+        _sweep_orphan_images(pk, candidates)
     return _json({"ok": True})
 
 
@@ -901,6 +952,7 @@ def correct_question(item_id):
         if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
             return _error("The question changed while you were correcting it. Reload and try again.", 409)
         raise
+    _sweep_orphan_images(pk, _question_image_keys(old) - _question_image_keys(merged))
     return _json({"question": merged})
 
 
@@ -1050,17 +1102,13 @@ def delete_pack(item_id):
 
 
 QUESTION_IMAGE_REF_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
+# Import ids are `{jobId}-{index:03d}`; their images live in
+# images/{sub}/{jobId}/{questionId}/ (import-extract's permanent_key).
+IMPORTED_QUESTION_ID_RE = re.compile(r"^(?P<job>[0-9a-f-]{36})-\d{3}$")
 
 
-def _question_image_keys(data):
-    """Every `![alt](relativeKey)` reference across a question's stem and its
-    alternatives' text/comment — validated the same way the presign GET
-    endpoint validates a key, so a hand-edited question can never make this
-    delete arbitrary S3 paths."""
-    texts = [data.get("stem", "")]
-    for alt in data.get("alternatives") or []:
-        texts.append(alt.get("text", ""))
-        texts.append(alt.get("comment", ""))
+def _image_refs_in_texts(texts):
+    """Validated `![alt](relativeKey)` references found in the given texts."""
     keys = set()
     for text in texts:
         for ref in QUESTION_IMAGE_REF_RE.findall(text or ""):
@@ -1068,6 +1116,82 @@ def _question_image_keys(data):
             if valid:
                 keys.add(valid)
     return keys
+
+
+def _question_image_keys(data):
+    """Every `![alt](relativeKey)` reference across a question's stem, its
+    alternatives' text/comment and its general comment — validated the same
+    way the presign GET endpoint validates a key, so a hand-edited question
+    can never make this delete arbitrary S3 paths. `generalComment` matters:
+    "Save as is" puts an image placed there into it."""
+    texts = [data.get("stem", ""), data.get("generalComment", "")]
+    for alt in data.get("alternatives") or []:
+        texts.append(alt.get("text", ""))
+        texts.append(alt.get("comment", ""))
+    return _image_refs_in_texts(texts)
+
+
+def _draft_image_keys(draft):
+    """Images an import draft uses: its `images` list (placed at promotion)
+    plus any reference typed into its texts."""
+    keys = {
+        valid for img in (draft.get("images") or []) if isinstance(img, dict)
+        for valid in [_validate_image_relative_key(img.get("key"))] if valid
+    }
+    texts = [draft.get("stem", ""), draft.get("sourceGeneralComment", "")]
+    for alt in draft.get("alternatives") or []:
+        texts.append(alt.get("text", ""))
+        texts.append(alt.get("sourceComment", ""))
+    return keys | _image_refs_in_texts(texts)
+
+
+def _own_image_folder_keys(sub, question_id):
+    """Relative keys stored in an imported question's own image folder
+    (shared by its draft and its promoted question). Empty for any other id:
+    a hand-attached image has a folder of its own, reached through the
+    references the edit removed instead."""
+    match = IMPORTED_QUESTION_ID_RE.fullmatch(question_id or "")
+    if not match:
+        return set()
+    prefix = f"images/{sub}/{match['job']}/{question_id}/"
+    keys = set()
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=ASSETS_BUCKET_NAME, Prefix=prefix):
+        for obj in page.get("Contents", []):
+            keys.add(obj["Key"].removeprefix(f"images/{sub}/"))
+    return keys
+
+
+def _sweep_orphan_images(pk, candidates):
+    """The one place that deletes images an edit left unused. Call it after
+    the new version is written, with the keys that may have become orphans:
+    the ones the old version referenced plus the question's own image
+    folder, minus what the new version references.
+
+    A candidate is deleted only when nothing else still references it: no
+    question and no draft awaiting review (a snippet can be pasted into
+    another question). Promoted drafts are history; their question is the
+    source of truth. That full check reads the user's questions and drafts,
+    so it runs only when there is a candidate. Best-effort: a cleanup
+    failure never fails the save. The bucket is versioned, so a deleted
+    image stays recoverable for a day (lifecycle on images/)."""
+    candidates = {k for k in candidates if _validate_image_relative_key(k)}
+    if not candidates:
+        return
+    sub = pk.removeprefix("USER#")
+    try:
+        referenced = set()
+        for item in _query_all_items(questions_table, pk):
+            data = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
+            referenced |= _question_image_keys(data)
+        for item in _query_all_items(import_drafts_table, pk):
+            draft = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
+            if not draft.get("promoted"):
+                referenced |= _draft_image_keys(draft)
+        for key in candidates - referenced:
+            s3.delete_object(Bucket=ASSETS_BUCKET_NAME, Key=f"images/{sub}/{key}")
+            print(json.dumps({"event": "orphan_image_deleted", "key": key}))
+    except Exception as err:
+        print(json.dumps({"event": "orphan_image_sweep_failed", "error": str(err)}))
 
 
 def _delete_question_images(sub, data):
@@ -1839,6 +1963,7 @@ def update_draft(item_id, index):
     if not draft_item:
         return _error("Draft not found", 404)
     draft = json.loads(draft_item["data"])
+    images_before = _draft_image_keys(draft)
 
     body = request.get_json(force=True) or {}
     stem = (body.get("stem") or "").strip()
@@ -1903,6 +2028,12 @@ def update_draft(item_id, index):
         "ttl": draft_item.get("ttl"),
         "data": json.dumps(draft),
     })
+    # An image removed with the X (or a reference deleted from a text) is
+    # swept here; re-extract recreates the images from scratch/ if needed.
+    sub = pk.removeprefix("USER#")
+    question_id = f"{item_id}-{index:03d}"
+    candidates = (images_before | _own_image_folder_keys(sub, question_id)) - _draft_image_keys(draft)
+    _sweep_orphan_images(pk, candidates)
     return _json({"draft": draft})
 
 
@@ -2069,11 +2200,12 @@ def re_extract_draft(item_id, index):
     reviewer noticed was wrong) is threaded straight into the re-extraction
     prompt as an authoritative correction.
 
-    Known accepted risk: API Gateway's REST integration timeout is a hard
-    29s cap, and import-extract's own throttling backoff can in the worst
-    case approach that under heavy concurrent load. A lone re-extract call
-    has nothing to compete with, so this is unlikely in practice — flagged
-    here rather than silently ignored."""
+    Runs asynchronously (InvocationType="Event") and answers 202 with the
+    draft's current `updatedAt`; the client polls GET .../drafts/<index>
+    until that changes. It used to wait for the result, but API Gateway's
+    REST integration timeout is a hard 29 s and a vision call on a question
+    with images takes far longer (up to ~130 s observed), so exactly the
+    questions most likely to fail could never be re-extracted from the UI."""
     pk = _user_pk()
     if not pk:
         return _error("Unauthorized", 401)
@@ -2112,18 +2244,24 @@ def re_extract_draft(item_id, index):
     }
     response = lambda_client.invoke(
         FunctionName=IMPORT_EXTRACT_LAMBDA_ARN,
-        InvocationType="RequestResponse",
+        InvocationType="Event",
         Payload=json.dumps(payload).encode("utf-8"),
     )
-    if response.get("FunctionError"):
-        return _error("Re-extract failed unexpectedly — see import-extract Lambda logs", 500)
+    if response.get("StatusCode") != 202:
+        return _error("Re-extract could not be started", 500)
+    return _json({"queued": True, "updatedAt": draft_data.get("updatedAt")}, 202)
 
-    # import-extract writes the draft itself (success or failure) — re-read
-    # rather than trust the invoke response, which is just {index, status}.
-    updated_item = import_drafts_table.get_item(Key={"pk": pk, "sk": sk}).get("Item")
-    if not updated_item:
-        return _error("Re-extract did not produce a draft", 500)
-    return _json({"draft": json.loads(updated_item["data"])})
+
+@app.route("/data/imports/<item_id>/drafts/<int:index>", methods=["GET"])
+def get_import_draft(item_id, index):
+    """One draft, for polling an asynchronous re-extract to completion."""
+    pk = _user_pk()
+    if not pk:
+        return _error("Unauthorized", 401)
+    item = import_drafts_table.get_item(Key={"pk": pk, "sk": f"DRAFT#{item_id}#{index:04d}"}).get("Item")
+    if not item:
+        return _error("Draft not found", 404)
+    return _json({"draft": json.loads(item["data"])})
 
 
 @app.route("/data/imports/<item_id>/drafts/<int:index>/logs", methods=["GET"])

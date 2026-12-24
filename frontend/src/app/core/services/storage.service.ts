@@ -105,9 +105,35 @@ export class StorageService {
   async initialize(idToken: string): Promise<void> {
     this.token = idToken;
     const remote = await this.fetchAll();
-    this.applyRemote(remote);
+    if (remote) this.applyRemote(remote);
     this.ready.set(true);
     this.attachVisibilityListener();
+  }
+
+  /** Hash of the dataset last applied from the server (see the data Lambda's
+   * _snapshot_response). Sent back on refresh so an unchanged dataset costs no
+   * download. */
+  private lastEtag: string | null = null;
+  /** The signal values applyRemote set. Every local mutation replaces one of
+   * them with a new array or object, so reference equality tells whether the
+   * local copy still matches what the server sent. */
+  private appliedRefs: readonly unknown[] | null = null;
+
+  private currentRefs(): unknown[] {
+    return [
+      this._packs(), this._banks(), this._authors(), this._questions(), this._scripts(),
+      this._chats(), this._notes(), this._profile(), this._settings(),
+    ];
+  }
+
+  /** True when no local change happened since the last applied pull. Only then
+   * may a refresh skip the download on "unchanged": otherwise a local edit the
+   * server refused (archived certification, failed save) would stay on screen
+   * instead of being replaced by the server copy. */
+  private localMatchesApplied(): boolean {
+    const applied = this.appliedRefs;
+    if (!applied) return false;
+    return this.currentRefs().every((ref, i) => ref === applied[i]);
   }
 
   private applyRemote(remote: ApiData): void {
@@ -121,6 +147,7 @@ export class StorageService {
     this._profile.set(remote.profile ?? null);
     const merged = remote.settings ? { ...DEFAULT_SETTINGS, ...remote.settings } : { ...DEFAULT_SETTINGS };
     this._settings.set(merged);
+    this.appliedRefs = this.currentRefs();
   }
 
   /** Update token when refreshed */
@@ -140,8 +167,8 @@ export class StorageService {
 
     this.syncStatus.set('syncing');
     try {
-      const remote = await this.fetchAll();
-      this.applyRemote(remote);
+      const remote = await this.fetchAll(this.localMatchesApplied() ? this.lastEtag : null);
+      if (remote) this.applyRemote(remote);
       this.syncStatus.set('idle');
       this.lastError.set(null);
       this.lastSyncedAt.set(Date.now());
@@ -464,16 +491,34 @@ export class StorageService {
   // Remote API calls
   // ==========================================================================
 
-  private async fetchAll(): Promise<ApiData> {
+  /**
+   * GET /data answers with a presigned S3 URL to a gzip snapshot of the
+   * dataset, not the dataset itself: a buffered Lambda response is capped at
+   * 6 MB and the questions alone outgrew it. S3 serves the file with
+   * Content-Encoding: gzip, so the browser decompresses it transparently.
+   * With `since` (the last applied etag), the reply can be {unchanged: true},
+   * in which case this returns null and the caller keeps its current state.
+   */
+  private async fetchAll(since: string | null = null): Promise<ApiData | null> {
     try {
       const token = await this.getAuthToken();
-      const res = await fetch(`${this.apiUrl}/data`, {
+      const query = since ? `?since=${encodeURIComponent(since)}` : '';
+      const res = await fetch(`${this.apiUrl}/data${query}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
         throw new Error(`Failed to load data from the server (HTTP ${res.status}).`);
       }
-      return await res.json() as ApiData;
+      const meta = await res.json() as { url?: string; etag?: string; unchanged?: boolean };
+      if (meta.unchanged) return null;
+      if (!meta.url) throw new Error('Failed to load data from the server (no snapshot URL).');
+      const snap = await fetch(meta.url, { cache: 'no-store' });
+      if (!snap.ok) {
+        throw new Error(`Failed to download data from the server (HTTP ${snap.status}).`);
+      }
+      const data = await snap.json() as ApiData;
+      this.lastEtag = meta.etag ?? null;
+      return data;
     } catch (err) {
       console.error('[StorageService] fetchAll failed:', err);
       throw err instanceof Error ? err : new Error('Failed to load data from the server.');

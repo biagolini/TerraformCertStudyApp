@@ -3,6 +3,12 @@ import { environment } from '../../../environments/environment';
 import { ImportDraftQuestion, normalizeDraftImages } from '../models/import-draft.model';
 import { StorageService } from './storage.service';
 import { AuthService } from './auth.service';
+import { I18nService } from '../i18n/i18n.service';
+
+/** Re-extract polling: every 4 s, giving up after the import-extract Lambda's
+ * own 300 s timeout plus a margin. */
+const RE_EXTRACT_POLL_INTERVAL_MS = 4_000;
+const RE_EXTRACT_POLL_TIMEOUT_MS = 330_000;
 
 /** Backs the review screen only — job-scoped state that's only relevant
  * while that one page is mounted, unlike ImportExamService's always-on
@@ -35,6 +41,7 @@ export interface DraftLogs {
 export class ImportReviewService {
   private readonly auth = inject(AuthService);
   private readonly storage = inject(StorageService);
+  private readonly i18n = inject(I18nService);
   private readonly apiUrl = environment.apiUrl;
 
   private readonly draftsState = signal<ImportDraftQuestion[]>([]);
@@ -76,10 +83,26 @@ export class ImportReviewService {
       const body = await res.json().catch(() => ({}) as { error?: string });
       return { error: body.error || 'Re-extract failed.' };
     }
-    const body = (await res.json()) as { draft: ImportDraftQuestion };
-    const normalized = normalizeDraftImages(body.draft);
-    this.draftsState.update((drafts) => drafts.map((d) => (d.index === index ? normalized : d)));
-    return {};
+    // 202: the extraction runs in the background (it can take minutes on a
+    // question with images, past API Gateway's 29 s cap). import-extract
+    // rewrites the draft when done, success or failure, so a newer
+    // `updatedAt` marks the end.
+    const queued = (await res.json()) as { updatedAt?: number };
+    const deadline = Date.now() + RE_EXTRACT_POLL_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, RE_EXTRACT_POLL_INTERVAL_MS));
+      const pollToken = await this.auth.getValidToken();
+      const poll = await fetch(`${this.apiUrl}/data/imports/${jobId}/drafts/${index}`, {
+        headers: { Authorization: `Bearer ${pollToken}` },
+      }).catch(() => null);
+      if (!poll?.ok) continue;
+      const { draft } = (await poll.json()) as { draft: ImportDraftQuestion };
+      if (draft.updatedAt === queued.updatedAt) continue;
+      const normalized = normalizeDraftImages(draft);
+      this.draftsState.update((drafts) => drafts.map((d) => (d.index === index ? normalized : d)));
+      return {};
+    }
+    return { error: this.i18n.t('importDraft.reExtractSlow') };
   }
 
   /** Real CloudWatch logs for the import-explain invocation that produced

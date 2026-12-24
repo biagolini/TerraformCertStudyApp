@@ -240,9 +240,7 @@ of them over one large one.
   contain secrets before including it.
 - **Never push** unless the user asks. Pushing is done by the user with their
   own credentials (hardware-key MFA). Do not push through the `gh` token, a
-  credential helper, or any other route. If a push is rejected by the GitHub
-  ruleset on `main` (it blocks direct pushes today), say so and let the user
-  decide; never work around it.
+  credential helper, or any other route.
 - Prefer a new commit over `--amend`. Never use destructive git commands
   (`reset --hard`, `push --force`, `clean -f`, `branch -D`) without explicit
   approval, and do not rewrite history that was already pushed.

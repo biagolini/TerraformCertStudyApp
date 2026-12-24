@@ -61,7 +61,7 @@ Prompts under `backend/infrastructure/lambda/import_extract/` and the review pro
 Work directly on `main`. No feature branches and no pull requests unless the user asks: one person works on this repository, and reverting a few commits is the recovery plan. That makes small, focused commits matter, so prefer several of them over one large one.
 
 - Commit on `main` as soon as a change is verified. Stage only the files that belong to the change, never `git add .`, and flag any file that may contain secrets before including it.
-- Never push unless the user asks. Pushing is done by the user with their own credentials (hardware-key MFA). Do not push through the `gh` token, a credential helper, or any other route. If a push is rejected by the GitHub ruleset on `main` (it blocks direct pushes today), say so and let the user decide; never work around it.
+- Never push unless the user asks. Pushing is done by the user with their own credentials (hardware-key MFA). Do not push through the `gh` token, a credential helper, or any other route.
 - Prefer a new commit over `--amend`. Never use destructive git commands (`reset --hard`, `push --force`, `clean -f`, `branch -D`) without explicit approval, and do not rewrite history that was already pushed.
 - Leave git config and hooks untouched (no `--no-verify` unless asked).
 - Before a `terraform apply` that deploys the frontend, check `git status`: the working tree is what gets built, so commit or mention anything uncommitted first.
