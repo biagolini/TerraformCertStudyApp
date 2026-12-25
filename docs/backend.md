@@ -69,7 +69,7 @@ backend/
 
 ## Lambda: Data
 
-**Purpose:** CRUD for user data (certifications, banks, questions, notes, scripts, chats, settings, profile) + model discovery. `GET /data` returns `{url, etag}`: the data Lambda writes `{packs, banks, questions, scripts, chats, notes, settings, profile}` as gzip JSON to the snapshots bucket (`snapshots/{sub}/data.json.gz`, `Content-Encoding: gzip`) and returns a 5-minute presigned GET for it, because the dataset outgrew the 6 MB hard limit of a buffered Lambda response. `etag` is a hash of the serialized dataset; `GET /data?since=<etag>` answers `{unchanged: true, etag}` with no S3 write when nothing changed.
+**Purpose:** CRUD for user data (certifications, banks, questions, notes, scripts, chats, settings, profile) + model discovery. `GET /data` returns `{url, etag}`: the data Lambda writes `{packs, banks, questions, scripts, chats, notes, settings, profile}` as gzip JSON to the snapshots bucket (`snapshots/{sub}/data.json.gz`, `Content-Encoding: gzip`) and returns a 5-minute presigned GET for it, because the dataset outgrew the 6 MB hard limit of a buffered Lambda response. `etag` is a hash of the serialized dataset; `GET /data?since=<etag>` answers `{unchanged: true, etag}` with no S3 write when nothing changed. Archived certifications' questions, and the notes shown only in archived certifications, are left out of that payload (only their counts travel); `GET /data/archived[?packId=]` returns them through the same snapshot mechanism (`snapshots/{sub}/archived.json.gz`), used by the backup. See [data-loading.md](./data-loading.md).
 
 **Endpoints:**
 

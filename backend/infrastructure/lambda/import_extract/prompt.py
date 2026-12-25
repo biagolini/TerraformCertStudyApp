@@ -67,6 +67,7 @@ Images — you were given zero or more images alongside this question, in a fixe
 - "generalComment" — the image illustrates the OVERALL explanation (e.g. an architecture diagram inside an "Overall explanation" block after all options), not the question itself.
 - "unplaced" — decorative (e.g. a repeated page header/logo), purely illustrative with no clear single home, or you genuinely cannot tell where it belongs. Use this rather than guessing.
 When in doubt between the stem/an alternative's own text vs. an explanation field, prefer the explanation field — most images support an explanation rather than being mandatory to answer the question itself.
+Position decides first: an image that appears after the source's explanation has started (after any "Explanation" box or the "Overall explanation" heading) is NEVER "stem" or "alternativeText", even when the explanation says "as shown below" or "see the diagram": that phrase refers to the explanation, not to the question. Classify it as "alternativeComment" when it sits inside one alternative's explanation box, otherwise "generalComment". When the user message lists where each image appears in the source, follow that list.
 
 Examples of images that ARE mandatory (target: "stem"):
 1. "A company has the VPC architecture shown in the diagram below. Which change would allow the private subnet to reach the internet?" — the answer depends on details (subnet layout, route tables, NAT/IGW placement) only visible in that image.

@@ -22,6 +22,7 @@ import { QuestionsService } from '../../core/services/questions.service';
 import { NotesService } from '../../core/services/notes.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { normalizeText } from '../../core/utils/search.util';
 import { DEFAULT_STUDY_TRACK, STUDY_TRACKS, StudyTrack, trackConfig, trackOf } from '../../core/models/study-track.model';
 
 /**
@@ -77,6 +78,13 @@ import { DEFAULT_STUDY_TRACK, STUDY_TRACKS, StudyTrack, trackConfig, trackOf } f
                   <button type="button" class="ui-chip" [class.active]="eco() === p" (click)="eco.set(p)">{{ i18n.t('provider.' + p) }}</button>
                 }
               </div>
+              <label class="ui-search preset-search">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M11 18a7 7 0 100-14 7 7 0 000 14zm9 2l-4-4"/></svg>
+                <input class="ui-input" type="search" [ngModel]="presetQuery()" (ngModelChange)="presetQuery.set($event)" [ngModelOptions]="{ standalone: true }" (keydown.enter)="$event.preventDefault()" [placeholder]="i18n.t('home.searchCatalog')" [attr.aria-label]="i18n.t('home.searchCatalog')" />
+              </label>
+              @if (presetList().length === 0) {
+                <p class="ui-faint no-presets">{{ i18n.t('certDialog.noPresetMatch') }}</p>
+              }
               <div class="preset-grid" role="listbox" [attr.aria-label]="i18n.t('home.suggestedTitle')">
                 @for (e of presetList(); track e.id) {
                   <button type="button" role="option" class="preset" [class.selected]="selectedId() === e.id" [attr.aria-selected]="selectedId() === e.id" (click)="pick(e)">
@@ -327,6 +335,13 @@ import { DEFAULT_STUDY_TRACK, STUDY_TRACKS, StudyTrack, trackConfig, trackOf } f
         font-weight: 600;
         font-size: var(--font-size-sm);
         cursor: pointer;
+      }
+      .preset-search {
+        max-width: none;
+      }
+      .no-presets {
+        margin: 0;
+        font-size: var(--font-size-sm);
       }
       .preset-grid {
         display: grid;
@@ -612,9 +627,15 @@ export class CertificationDialogComponent implements OnInit {
       .sort((a, b) => Number(interests.has(b.provider)) - Number(interests.has(a.provider)));
   });
   readonly ecosystems = computed(() => PROVIDER_CATEGORIES.filter((p) => this.available().some((e) => e.provider === p)));
+  /** Text filter over the presets, applied here in the browser on top of the
+   * ecosystem chips: name, code and description, ignoring case and accents. */
+  readonly presetQuery = signal('');
   readonly presetList = computed(() => {
     const eco = this.eco();
-    return this.available().filter((e) => eco === 'all' || e.provider === eco);
+    const q = normalizeText(this.presetQuery());
+    return this.available()
+      .filter((e) => eco === 'all' || e.provider === eco)
+      .filter((e) => !q || normalizeText(`${e.code} ${e.name} ${e.description}`).includes(q));
   });
   /** What the delete does to the notes linked to this certification, under the
    * user's settings (the data Lambda applies the same rules). Null when none is linked. */

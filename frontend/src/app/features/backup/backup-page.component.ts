@@ -122,6 +122,16 @@ export class BackupPageComponent {
   readonly error = signal<string | null>(null);
   private readonly attemptPackIds = signal<string[] | null>(null);
 
+  /** Archived content not in memory, counted by the server (questions, and notes shown only in archived certifications). */
+  private archivedCount(packId: string | null): number {
+    const counts = this.storage.archivedQuestionCounts();
+    return packId ? (counts[packId] ?? 0) : Object.values(counts).reduce((a, b) => a + b, 0);
+  }
+
+  private archivedNotes(packId: string | null): number {
+    return packId ? (this.storage.archivedNoteCounts()[packId] ?? 0) : this.storage.archivedNoteTotal();
+  }
+
   /** Row per table with its item count in the current scope (null while unknown). */
   readonly tables = computed(() => {
     const packId = this.scope();
@@ -133,9 +143,9 @@ export class BackupPageComponent {
       certifications: packId ? 1 : this.storage.getPacks().length,
       banks: banks.length,
       authors: packId ? authors.filter((a) => banks.some((b) => sameAuthorName(b.author, a.name))).length : authors.length,
-      questions: inPack(this.storage.getQuestions()),
+      questions: inPack(this.storage.getQuestions()) + this.archivedCount(packId),
       // Same rule as BackupService.collections: the notes shown in that certification, shared ones included.
-      notes: packId ? this.notesInPack(packId) : this.storage.getNotes().length,
+      notes: (packId ? this.notesInPack(packId) : this.storage.getNotes().length) + this.archivedNotes(packId),
       transcripts: inPack(this.storage.getScripts()),
       chats: inPack(this.storage.getChats()),
       attempts: attempts === null ? null : packId ? attempts.filter((id) => id === packId).length : attempts.length,

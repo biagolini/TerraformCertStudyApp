@@ -15,11 +15,13 @@ import { QuizAttemptsService } from '../../core/services/quiz-attempts.service';
 import { formatClock, QuizService } from '../../core/services/quiz.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { KeywordFilterComponent } from '../../shared/components/keyword-filter.component';
+import { hasKeywords, KeywordFilter } from '../../core/utils/search.util';
 
 @Component({
   selector: 'app-quiz-setup',
   standalone: true,
-  imports: [FormsModule, IconComponent, BankPickerComponent],
+  imports: [FormsModule, IconComponent, BankPickerComponent, KeywordFilterComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="ui-card setup-card">
@@ -93,6 +95,9 @@ import { I18nService } from '../../core/i18n/i18n.service';
           [attr.aria-selected]="mode() === 'exam'"
         >{{ i18n.t('quizSetup.examSimulation') }}</button>
       </div>
+
+      <span class="ui-label">{{ i18n.t('quizSetup.keywords') }}</span>
+      <app-keyword-filter [query]="keywordQuery()" (queryChange)="onKeywordsChange($event)" [label]="i18n.t('quizSetup.keywords')" [matched]="keywordMatched()" [total]="keywordConsidered()" />
 
       @if (domainsList().length > 0) {
         <span class="ui-label">{{ i18n.tt('quizSetup.filterByDomain', studyTrack()) }}</span>
@@ -328,11 +333,28 @@ export class QuizSetupComponent {
     return total > 0 ? formatClock((minutes * 60) / total) : '';
   });
 
-  protected readonly domainsList = computed(() => this.quiz.domainsForScope(this.scope(), this.bankIdList()));
+  protected readonly keywordQuery = signal('');
+  /** Undefined without keywords, so an attempt saved without the filter looks
+   * the same as before it existed. Options come from AppSettings, shared with
+   * the question bank search. */
+  private readonly keywordFilter = computed<KeywordFilter | undefined>(() => {
+    const query = this.keywordQuery();
+    return hasKeywords({ query }) ? { query, ...this.settings.keywordOptions() } : undefined;
+  });
+
+  /** Keyword count line: questions of the selected banks, and those that pass the keywords. */
+  protected readonly keywordConsidered = computed(() => this.quiz.poolFor(this.scope(), this.bankIdList()).length);
+  protected readonly keywordMatched = computed(
+    () => this.quiz.keywordPoolFor(this.scope(), this.bankIdList(), this.keywordFilter()).length,
+  );
+
+  protected readonly domainsList = computed(() =>
+    this.quiz.domainsForScope(this.scope(), this.bankIdList(), this.keywordFilter()),
+  );
 
   protected readonly filteredCount = computed(() => {
     const domains = this.selectedDomains();
-    if (domains.size === 0) return this.quiz.poolFor(this.scope(), this.bankIdList()).length;
+    if (domains.size === 0) return this.quiz.keywordPoolFor(this.scope(), this.bankIdList(), this.keywordFilter()).length;
     return this.domainsList()
       .filter((d) => domains.has(d.name))
       .reduce((sum, d) => sum + d.count, 0);
@@ -353,6 +375,11 @@ export class QuizSetupComponent {
   selectAllBanks(): void {
     this.selectedBanks.set(this.allBanksSelected() ? new Set() : new Set(this.banks.banks().map((b) => b.id)));
     this.selectedDomains.set(new Set());
+    this.countOverride.set(null);
+  }
+
+  onKeywordsChange(query: string): void {
+    this.keywordQuery.set(query);
     this.countOverride.set(null);
   }
 
@@ -440,6 +467,7 @@ export class QuizSetupComponent {
       shuffleAlternatives: this.shuffleAlternatives(),
       trackTime: this.timeTracked(),
       useAccommodation: this.timeTracked() && this.useAccommodation(),
+      ...(this.keywordFilter() ? { keywords: this.keywordFilter() } : {}),
     });
   }
 }

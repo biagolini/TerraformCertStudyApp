@@ -162,6 +162,18 @@ import { QuestionCorrectionComponent } from './question-correction.component';
                       <span>{{ showTranslated() ? i18n.t('reviewViewer.showOriginal') : i18n.t('reviewViewer.translate') }}</span>
                     </button>
                   }
+                  @case ('hideImages') {
+                    <button
+                      type="button"
+                      class="tool-btn"
+                      [class.active]="hideImages()"
+                      [attr.aria-pressed]="hideImages()"
+                      (click)="appSettings.setHideQuestionImages(!hideImages())"
+                    >
+                      <app-icon name="image" />
+                      <span>{{ hideImages() ? i18n.t('quizRunner.showImages') : i18n.t('quizRunner.hideImages') }}</span>
+                    </button>
+                  }
                   @case ('checkAnswer') {
                     <button
                       type="button"
@@ -329,9 +341,11 @@ import { QuestionCorrectionComponent } from './question-correction.component';
             <app-source-links [source]="q.source" [answerSource]="q.answerSource" [status]="q.status" [showAnswerKey]="answer().checked" />
             <div class="q-stem">
               @if (showTranslated()) {
-                <app-markdown-renderer [source]="displayStem(q)" />
+                <app-markdown-renderer [source]="displayStem(q)" [hideImages]="hideImages()" [hiddenLabel]="i18n.t(\'markdown.imageHidden\')" />
               } @else {
                 <app-annotated-text
+                  [hideImages]="hideImages()"
+                  [hiddenLabel]="i18n.t('markdown.imageHidden')"
                   blockId="stem"
                   [text]="q.stem"
                   [highlights]="annotations().highlights['stem'] ?? []"
@@ -366,9 +380,11 @@ import { QuestionCorrectionComponent } from './question-correction.component';
                   }
                   <div class="option-text">
                     @if (showTranslated()) {
-                      <app-markdown-renderer [source]="displayAltText(opt, i)" />
+                      <app-markdown-renderer [source]="displayAltText(opt, i)" [hideImages]="hideImages()" [hiddenLabel]="i18n.t(\'markdown.imageHidden\')" />
                     } @else {
                       <app-annotated-text
+                  [hideImages]="hideImages()"
+                  [hiddenLabel]="i18n.t('markdown.imageHidden')"
                         [blockId]="opt.letter"
                         [text]="opt.text"
                         [highlights]="annotations().highlights[opt.letter] ?? []"
@@ -382,7 +398,7 @@ import { QuestionCorrectionComponent } from './question-correction.component';
                         <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
                         <span>{{ i18n.t('reviewViewer.comment') }}</span>
                       </div>
-                      <app-markdown-renderer [source]="displayAltComment(opt, i)" />
+                      <app-markdown-renderer [source]="displayAltComment(opt, i)" [hideImages]="hideImages()" [hiddenLabel]="i18n.t(\'markdown.imageHidden\')" />
                     </div>
                   }
                 </div>
@@ -404,7 +420,7 @@ import { QuestionCorrectionComponent } from './question-correction.component';
                   <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
                   <span>{{ i18n.t('reviewViewer.generalComment') }}</span>
                 </div>
-                <app-markdown-renderer [source]="displayGeneralComment(q) ?? ''" />
+                <app-markdown-renderer [source]="displayGeneralComment(q) ?? ''" [hideImages]="hideImages()" [hiddenLabel]="i18n.t(\'markdown.imageHidden\')" />
               </div>
             }
 
@@ -883,6 +899,8 @@ export class QuizRunnerComponent {
   private readonly questionsService = inject(QuestionsService);
   private readonly bedrock = inject(BedrockService);
   protected readonly appSettings = inject(SettingsService);
+  /** Shared with the question viewer's toggle (AppSettings.hideQuestionImages). */
+  protected readonly hideImages = this.appSettings.hideQuestionImages;
   private readonly injector = inject(Injector);
   /** Instant mode only: the navigator can be hidden, and the choice is saved in the user's settings. */
   protected readonly navigatorOpen = this.appSettings.quizNavigatorOpen;

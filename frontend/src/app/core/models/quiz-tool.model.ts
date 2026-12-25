@@ -4,6 +4,7 @@ export type QuizToolId =
   | 'clearMarks'
   | 'note'
   | 'translate'
+  | 'hideImages'
   | 'checkAnswer'
   | 'nextQuestion'
   | 'pauseExam';
@@ -30,6 +31,7 @@ export const QUIZ_TOOLS: QuizToolDef[] = [
   { id: 'clearMarks', labelKey: 'quizRunner.clearMarks' },
   { id: 'note', labelKey: 'quizRunner.note' },
   { id: 'translate', labelKey: 'reviewViewer.translate' },
+  { id: 'hideImages', labelKey: 'quizRunner.hideImages' },
   { id: 'checkAnswer', labelKey: 'quizRunner.checkAnswer', instantOnly: true },
   { id: 'nextQuestion', labelKey: 'importReview.next' },
   { id: 'pauseExam', labelKey: 'quizRunner.pauseExam' },

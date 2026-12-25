@@ -39,6 +39,8 @@ describe('i18n dictionaries', () => {
       ...['unknownConcept', 'couldNotApply', 'confusedConcepts', 'detailSlip', 'trickUnderstood', 'rushed'].map((c) => `feedback.cause_${c}`),
       ...['include', 'exclude'].map((d) => `feedback.decision_${d}`),
       ...['certification', 'concurso'].flatMap((t) => [`studyGoal.name_${t}`, `studyGoal.short_${t}`, `studyGoal.hint_${t}`]),
+      ...['all', 'any'].map((m) => `keywordFilter.match_${m}`),
+      ...['separate', 'phrase'].map((w) => `keywordFilter.words_${w}`),
       ...['date', 'alpha', 'count'].flatMap((k) => ['asc', 'desc'].map((d) => `notes.sortDir_${k}_${d}`)),
     ];
     expect(dynamic.filter((k) => !(k in EN))).toEqual([]);

@@ -94,6 +94,7 @@ Read these on demand instead of assuming; they are the source of truth for desig
 | `docs/question-markdown-format.md` | Target Markdown shape for ready-made questions |
 | `docs/mobile-safari-touch-click-pitfall.md` | WebKit touch/click gotcha hit by the quiz toolbar |
 | `docs/review-agent-model-cost-comparison.md` | Model choice rationale for the review agent |
+| `docs/data-loading.md` | How the app loads and refreshes data (`GET /data` snapshot, etag, what archiving leaves out, backup) |
 | `docs/study-tracks.md` | Study goal modes (certification, concurso) and the rename to Studium (design) |
 | `backend/README.md` | Backend state/config setup |
 | `design-system/README.md` | How the design-system mirror is built and captured |

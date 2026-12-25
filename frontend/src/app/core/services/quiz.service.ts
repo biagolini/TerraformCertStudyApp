@@ -1,3 +1,4 @@
+import { filterByKeywords, KeywordFilter } from '../utils/search.util';
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { DisregardReason, Question, isAnnulled, isDisregarded, correctLetters as questionCorrectLetters } from '../models/question.model';
 import { DEFAULT_PASSING_SCORE_PERCENT, Pack } from '../models/pack.model';
@@ -238,9 +239,20 @@ export class QuizService {
     return pool.filter((q) => set.has(q.bankId));
   }
 
-  domainsForScope(scope: QuizScope, bankIds: readonly string[] = []): { name: string; count: number }[] {
+  /** poolFor narrowed by a keyword filter (search.util.ts, the same logic as
+   * the question bank search). */
+  keywordPoolFor(scope: QuizScope, bankIds: readonly string[] = [], keywords?: KeywordFilter): Question[] {
+    const pool = this.poolFor(scope, bankIds);
+    return keywords ? filterByKeywords(pool, keywords) : pool;
+  }
+
+  domainsForScope(
+    scope: QuizScope,
+    bankIds: readonly string[] = [],
+    keywords?: KeywordFilter,
+  ): { name: string; count: number }[] {
     const counts = new Map<string, number>();
-    for (const q of this.poolFor(scope, bankIds)) {
+    for (const q of this.keywordPoolFor(scope, bankIds, keywords)) {
       counts.set(q.domain, (counts.get(q.domain) ?? 0) + 1);
     }
     return [...counts.entries()].map(([name, count]) => ({ name, count }));
@@ -406,7 +418,7 @@ export class QuizService {
   }
 
   start(settings: QuizSettings): void {
-    const pool = this.poolFor(settings.scope, settings.bankIds ?? []);
+    const pool = this.keywordPoolFor(settings.scope, settings.bankIds ?? [], settings.keywords);
     const filtered =
       settings.domains.length === 0 ? pool : pool.filter((q) => settings.domains.includes(q.domain));
     const ordered = settings.shuffle ? shuffle(filtered) : filtered;

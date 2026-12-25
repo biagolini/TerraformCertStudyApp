@@ -6,6 +6,7 @@ import { ProfileService } from '../../core/services/profile.service';
 import { CatalogEntry, CatalogService } from '../../core/services/catalog.service';
 import { PacksService } from '../../core/services/packs.service';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { normalizeText } from '../../core/utils/search.util';
 import { PROVIDER_CATEGORIES, ProviderCategory } from '../../core/models/pack.model';
 import { CERT_TRACK_STATUSES, CertTrackStatus, EXPERIENCE_LEVELS, StudentProfile } from '../../core/models/profile.model';
 import { examPath } from '../../core/utils/routes.util';
@@ -441,13 +442,13 @@ export class ProfilePageComponent implements OnInit {
 
   readonly rows = computed(() => {
     const eco = this.eco();
-    const q = this.query().trim().toLowerCase();
+    const q = normalizeText(this.query());
     const st = this.statusFilter();
     const interests = this.profile.interests();
     return this.allRows()
       .filter((r) => eco === 'all' || r.provider === eco)
       .filter((r) => st === 'all' || (st === 'none' ? r.status === null : r.status === st))
-      .filter((r) => !q || `${r.code} ${r.name} ${r.description}`.toLowerCase().includes(q))
+      .filter((r) => !q || normalizeText(`${r.code} ${r.name} ${r.description}`).includes(q))
       .sort((a, b) => Number(interests.has(b.provider)) - Number(interests.has(a.provider)));
   });
 

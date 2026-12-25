@@ -32,7 +32,7 @@ import { applyRangesToContainer, TextRange } from '../../core/utils/text-range.u
         subtree per text guarantees a clean DOM before marks are re-applied.
       -->
       @for (src of [text()]; track src) {
-        <app-markdown-renderer [source]="src" />
+        <app-markdown-renderer [source]="src" [hideImages]="hideImages()" [hiddenLabel]="hiddenLabel()" />
       }
     </div>
   `,
@@ -42,6 +42,8 @@ export class QuizAnnotatedTextComponent {
   readonly text = input.required<string>();
   readonly highlights = input<TextRange[]>([]);
   readonly strikethroughs = input<TextRange[]>([]);
+  readonly hideImages = input(false);
+  readonly hiddenLabel = input('');
 
   private readonly containerRef = viewChild.required<ElementRef<HTMLElement>>('container');
 
@@ -51,6 +53,7 @@ export class QuizAnnotatedTextComponent {
       const strikethroughs = this.strikethroughs();
       // Reading `text()` too so a question swap (new content, same instance) re-applies.
       this.text();
+      this.hideImages();
       applyRangesToContainer(this.containerRef().nativeElement, highlights, strikethroughs);
     });
   }

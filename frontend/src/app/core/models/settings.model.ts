@@ -8,6 +8,7 @@ import { InterfaceLanguage } from './i18n.model';
 import { ExportPreset } from './export-preset.model';
 import { BankSort } from './bank.model';
 import { NoteListView, NoteSort } from './note.model';
+import { KeywordOptions } from '../utils/search.util';
 
 export type ReviewMode = 'generate' | 'manual';
 
@@ -100,6 +101,12 @@ export interface AppSettings {
   noteOutlineDepth?: number;
   /** Order of the notes list; missing means last modified first. */
   noteSort?: NoteSort;
+  /** Keyword filter options shared by the question bank search and the mock
+   * exam setup (see search.util.ts); missing means DEFAULT_KEYWORD_OPTIONS. */
+  keywordOptions?: KeywordOptions;
+  /** Hide question images in the mock exam and the question viewer, for
+   * studying without the visual hint. Missing means images are shown. */
+  hideQuestionImages?: boolean;
   /** Order of the question banks list; missing means by name, A to Z. */
   bankSort?: BankSort;
   /** What a certification delete does to its notes; missing means DEFAULT_NOTE_DELETION. */

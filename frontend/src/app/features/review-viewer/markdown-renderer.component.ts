@@ -42,6 +42,11 @@ export type Block =
           <em>{{ seg.value }}</em>
         } @else if (seg.kind === 'code') {
           <code>{{ seg.value }}</code>
+        } @else if (seg.kind === 'img' && hideImages()) {
+          <span class="md-img-error md-img-hidden">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.5-6 3.5 4 3-3L20 16M4 5h16v14H4zM3 3l18 18"/></svg>
+            {{ hiddenLabel() }}
+          </span>
         } @else if (seg.kind === 'img') {
           @if (imageAssets.resolve(seg.ref)(); as state) {
             @if (state === 'error') {
@@ -374,6 +379,11 @@ export class MarkdownRendererComponent {
    * look, so H1/H2/H3 sections are easy to tell apart, and headings leave
    * room for the sticky header when scrolled to. */
   readonly document = input(false);
+  /** Shows a small "image hidden" placeholder instead of each image (the
+   * "Hide images" toggle) and skips fetching them. */
+  readonly hideImages = input(false);
+  /** Placeholder text; the caller passes it translated (this renderer has no i18n of its own). */
+  readonly hiddenLabel = input('');
 
   readonly blocks = computed<Block[]>(() => parseMarkdown(this.source()));
 
@@ -383,6 +393,7 @@ export class MarkdownRendererComponent {
     // forbids signal writes while a template is being rendered (NG0600), so
     // this can't be done from the template's own `imageAssets.resolve()` call.
     effect(() => {
+      if (this.hideImages()) return;
       for (const ref of collectImageRefs(this.blocks())) {
         this.imageAssets.ensureFetched(ref);
       }

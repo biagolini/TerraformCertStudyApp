@@ -218,6 +218,9 @@ export class PacksService {
       }),
     );
     await this.storage.flushPendingSync();
+    // GET /data leaves an archived certification's questions out: pull again
+    // so archiving frees them from memory and unarchiving brings them back.
+    await this.storage.refresh();
   }
 
   getById(id: string): Pack | undefined {

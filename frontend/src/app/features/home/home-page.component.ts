@@ -4,6 +4,8 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { PacksService } from '../../core/services/packs.service';
 import { BanksService } from '../../core/services/banks.service';
+import { StorageService } from '../../core/services/storage.service';
+import { normalizeText } from '../../core/utils/search.util';
 import { QuestionsService } from '../../core/services/questions.service';
 import { NotesService } from '../../core/services/notes.service';
 import { CatalogEntry, CatalogService } from '../../core/services/catalog.service';
@@ -519,6 +521,7 @@ export class HomePageComponent {
   protected readonly packs = inject(PacksService);
   private readonly banks = inject(BanksService);
   private readonly questions = inject(QuestionsService);
+  private readonly storage = inject(StorageService);
   private readonly notes = inject(NotesService);
   private readonly catalog = inject(CatalogService);
   protected readonly profile = inject(ProfileService);
@@ -573,23 +576,25 @@ export class HomePageComponent {
   readonly activeShown = computed(() => this.cards().filter((c) => !c.archived).length);
 
   readonly cards = computed(() => {
-    const q = this.query().trim().toLowerCase();
+    const q = normalizeText(this.query());
     const showArchived = this.showArchived();
     const questionCounts = countBy(this.questions.allQuestions(), (x) => x.packId);
     const bankCounts = countBy(this.banks.all(), (x) => x.packId);
     const attemptCounts = countBy(this.attempts.finishedAttempts(), (x) => x.packId);
     return [...this.packs.packs()]
       .filter((p) => showArchived || !isArchived(p))
-      .filter((p) => !q || `${p.code ?? ''} ${p.name}`.toLowerCase().includes(q))
+      .filter((p) => !q || normalizeText(`${p.code ?? ''} ${p.name}`).includes(q))
       // Active first, then archived; most recently studied first within each.
       .sort((a, b) => Number(isArchived(a)) - Number(isArchived(b)) || (b.lastStudiedAt ?? b.createdAt) - (a.lastStudiedAt ?? a.createdAt))
       .map((pack) => ({
         pack,
         archived: isArchived(pack),
-        questions: questionCounts.get(pack.id) ?? 0,
+        // An archived certification's questions are not loaded; the server sends their count.
+        questions: questionCounts.get(pack.id) ?? this.storage.archivedQuestionCounts()[pack.id] ?? 0,
         banks: bankCounts.get(pack.id) ?? 0,
         // Shared notes (all, a provider, several certifications) count in every certification they show in.
-        notes: this.notes.countFor(pack),
+        // Notes shown only in archived certifications are not loaded; the server sends their count.
+        notes: this.notes.countFor(pack) + (this.storage.archivedNoteCounts()[pack.id] ?? 0),
         attempts: attemptCounts.get(pack.id) ?? 0,
         track: trackOf(pack),
         status: this.profile.statusOf(this.profile.trackKey(pack)),

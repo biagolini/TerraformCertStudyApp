@@ -125,7 +125,7 @@ const ACCEPTED_EXTENSIONS = ['.pdf', '.md', '.zip', '.html', '.htm'];
             type="number"
             class="ui-input"
             min="1"
-            placeholder="e.g. 75"
+            [placeholder]="i18n.t('importExam.expectedPlaceholder', { n: expectedPlaceholder() })"
             [ngModel]="expectedQuestions()"
             (ngModelChange)="expectedQuestions.set($event)"
             [attr.aria-label]="i18n.t('importExam.expectedQuestionsAriaLabel')"
@@ -362,6 +362,12 @@ export class ImportExamComponent {
     if (layout !== 'separate') this.answerKeys.set([]);
   }
   protected readonly expectedQuestions = signal<number | null>(null);
+  /** Example in the expected-count field: the exam's own question count when
+   * the certification has one, else 75 (a common full-length exam). */
+  protected readonly expectedPlaceholder = computed(() => {
+    const n = this.packs.getById(this.packId())?.examTotalQuestions;
+    return n && n > 0 ? n : 75;
+  });
   protected readonly error = signal<string | null>(null);
   protected readonly checkedJobIds = signal<ReadonlySet<string>>(new Set());
   protected readonly openingOriginal = signal<string | null>(null);

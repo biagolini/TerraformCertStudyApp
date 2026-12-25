@@ -23,6 +23,7 @@ import { HeaderActionId, resolveHeaderActions } from '../models/header-action.mo
 import { InterfaceLanguage } from '../models/i18n.model';
 import { ExportPreset } from '../models/export-preset.model';
 import { BANK_SORT_FIELDS, BankSort, DEFAULT_BANK_SORT } from '../models/bank.model';
+import { DEFAULT_KEYWORD_OPTIONS, KeywordOptions } from '../utils/search.util';
 import { DEFAULT_NOTE_SORT, NOTE_LIST_VIEWS, NOTE_SORT_FIELDS, NoteListView, NoteSort } from '../models/note.model';
 import { StorageService } from './storage.service';
 import { NOTE_OUTLINE_DEFAULT_DEPTH } from '../utils/note-outline.util';
@@ -288,6 +289,28 @@ export class SettingsService {
     const current = this.noteSort();
     if (sort.field === current.field && sort.dir === current.dir) return;
     this.update((s) => ({ ...s, noteSort: { field: sort.field, dir: sort.dir } }));
+  }
+
+  readonly keywordOptions = computed<KeywordOptions>(() => {
+    const o = this.state().keywordOptions;
+    return {
+      match: o?.match === 'any' || o?.match === 'all' ? o.match : DEFAULT_KEYWORD_OPTIONS.match,
+      words: o?.words === 'phrase' || o?.words === 'separate' ? o.words : DEFAULT_KEYWORD_OPTIONS.words,
+    };
+  });
+
+  setKeywordOptions(patch: Partial<KeywordOptions>): void {
+    const next = { ...this.keywordOptions(), ...patch };
+    const current = this.keywordOptions();
+    if (next.match === current.match && next.words === current.words) return;
+    this.update((s) => ({ ...s, keywordOptions: next }));
+  }
+
+  readonly hideQuestionImages = computed(() => this.state().hideQuestionImages ?? false);
+
+  setHideQuestionImages(hide: boolean): void {
+    if (hide === this.hideQuestionImages()) return;
+    this.update((s) => ({ ...s, hideQuestionImages: hide }));
   }
 
   readonly quizVerdictFlash = computed(() => this.state().quizVerdictFlash ?? true);

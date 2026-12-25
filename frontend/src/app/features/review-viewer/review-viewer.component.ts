@@ -22,6 +22,7 @@ import { DomainBadgeComponent } from '../../shared/components/domain-badge.compo
 import { ImageUploadHelperComponent } from '../../shared/components/image-upload-helper.component';
 import { MarkdownRendererComponent } from './markdown-renderer.component';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { IconComponent } from '../../shared/components/icon.component';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
@@ -38,6 +39,7 @@ function toCommaList(value: string): string[] {
   selector: 'app-review-viewer',
   standalone: true,
   imports: [
+    IconComponent,
     FormsModule,
     MatProgressSpinnerModule,
     AiDisclaimerComponent,
@@ -94,6 +96,17 @@ function toCommaList(value: string): string[] {
                   <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 8h9M9.5 5v3M13 8a12 12 0 01-6.5 8M8 12a10.7 10.7 0 006 5M13 20l4-9 4 9M14.7 17h4.6"/>
                 </svg>
               }
+            </button>
+            <button
+              type="button"
+              class="ui-btn ui-btn-ghost ui-btn-icon"
+              (click)="settings.setHideQuestionImages(!hideImages())"
+              [class.active]="hideImages()"
+              [attr.aria-pressed]="hideImages()"
+              [attr.aria-label]="hideImages() ? i18n.t('reviewViewer.showImages') : i18n.t('reviewViewer.hideImages')"
+              [title]="hideImages() ? i18n.t('reviewViewer.showImages') : i18n.t('reviewViewer.hideImages')"
+            >
+              <app-icon name="image" size="20" />
             </button>
             <button
               type="button"
@@ -212,7 +225,7 @@ function toCommaList(value: string): string[] {
 
             <app-disregard-control [reason]="question.disregarded" (changed)="onDisregard(question, $event)" />
             <app-source-links [source]="question.source" [answerSource]="question.answerSource" [status]="question.status" [showAnswerKey]="revealed()" />
-            <div class="stem"><app-markdown-renderer [source]="displayStem(question)" /></div>
+            <div class="stem"><app-markdown-renderer [source]="displayStem(question)" [hideImages]="hideImages()" [hiddenLabel]="i18n.t(\'markdown.imageHidden\')" /></div>
 
             <button type="button" class="ui-btn ui-btn-sm ui-btn-soft self-start" (click)="onToggleReveal()">
               @if (revealed()) {
@@ -229,14 +242,14 @@ function toCommaList(value: string): string[] {
                 <div class="option-card" [class.correct]="revealAnswers() && opt.isCorrect">
                   <span class="option-letter">{{ opt.letter }}</span>
                   <div class="option-body">
-                    <div class="option-text"><app-markdown-renderer [source]="displayAltText(opt, i)" /></div>
+                    <div class="option-text"><app-markdown-renderer [source]="displayAltText(opt, i)" [hideImages]="hideImages()" [hiddenLabel]="i18n.t(\'markdown.imageHidden\')" /></div>
                     @if (opt.comment && revealAnswers()) {
                       <div class="option-comment">
                         <div class="option-comment-label">
                           <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
                           <span>{{ i18n.t('reviewViewer.comment') }}</span>
                         </div>
-                        <app-markdown-renderer [source]="displayAltComment(opt, i)" />
+                        <app-markdown-renderer [source]="displayAltComment(opt, i)" [hideImages]="hideImages()" [hiddenLabel]="i18n.t(\'markdown.imageHidden\')" />
                       </div>
                     }
                   </div>
@@ -255,7 +268,7 @@ function toCommaList(value: string): string[] {
                   <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
                   <span>{{ i18n.t('reviewViewer.generalComment') }}</span>
                 </div>
-                <app-markdown-renderer [source]="displayGeneralComment(question) ?? ''" />
+                <app-markdown-renderer [source]="displayGeneralComment(question) ?? ''" [hideImages]="hideImages()" [hiddenLabel]="i18n.t(\'markdown.imageHidden\')" />
               </div>
             }
 
@@ -412,7 +425,9 @@ export class ReviewViewerComponent {
   private readonly questionsService = inject(QuestionsService);
   private readonly storage = inject(StorageService);
   private readonly bedrock = inject(BedrockService);
-  private readonly settings = inject(SettingsService);
+  protected readonly settings = inject(SettingsService);
+  /** Shared with the mock exam's toolbar tool (AppSettings.hideQuestionImages). */
+  protected readonly hideImages = this.settings.hideQuestionImages;
   private readonly modelsService = inject(ModelsService);
   private readonly packs = inject(PacksService);
   private readonly enrichment = inject(QuestionEnrichmentService);

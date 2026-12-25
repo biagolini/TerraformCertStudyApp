@@ -1,3 +1,4 @@
+import { KeywordFilter } from '../utils/search.util';
 export type QuizScope = 'pack' | 'exam' | 'all';
 export type QuizMode = 'instant' | 'exam';
 export type QuizPhase = 'setup' | 'running' | 'results' | 'history';
@@ -15,6 +16,9 @@ export interface QuizSettings {
   useAccommodation: boolean;
   /** Banks the questions are drawn from; empty or missing = every bank of the certification. */
   bankIds?: string[];
+  /** Keyword filter applied when drawing the questions (search.util.ts);
+   * missing or without keywords = no keyword filter. */
+  keywords?: KeywordFilter;
 }
 
 /** How "Suggest correction" asks the exam to count a question whose text just changed. */

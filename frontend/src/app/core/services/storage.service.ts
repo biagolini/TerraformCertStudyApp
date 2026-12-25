@@ -32,6 +32,18 @@ interface ApiData {
   notes?: Note[];
   settings: AppSettings | null;
   profile?: StudentProfile | null;
+  /** Questions per archived certification; their questions are not in this payload. */
+  archivedQuestionCounts?: Record<string, number>;
+  /** Notes that show only in archived certifications are not in this payload
+   * either: their count per certification, and how many there are in total. */
+  archivedNoteCounts?: Record<string, number>;
+  archivedNoteTotal?: number;
+}
+
+/** What GET /data leaves out for archived certifications (see docs/data-loading.md). */
+export interface ArchivedContent {
+  questions: Question[];
+  notes: Note[];
 }
 
 /** Minimum time between visibility-triggered refreshes, to avoid spamming the API on quick tab switches. */
@@ -79,6 +91,16 @@ export class StorageService {
   private _scripts = signal<Script[]>([]);
   private _chats = signal<ChatSession[]>([]);
   private _settings = signal<AppSettings>({ ...DEFAULT_SETTINGS });
+  private _archivedQuestionCounts = signal<Record<string, number>>({});
+  /** How many questions each archived certification holds. GET /data leaves
+   * those questions out (see the data Lambda's get_all), so Home reads its
+   * counts here; fetchArchived() loads them when really needed. */
+  readonly archivedQuestionCounts = this._archivedQuestionCounts.asReadonly();
+  private _archivedNoteCounts = signal<Record<string, number>>({});
+  private _archivedNoteTotal = signal(0);
+  /** Notes that show only in archived certifications, which GET /data leaves out. */
+  readonly archivedNoteCounts = this._archivedNoteCounts.asReadonly();
+  readonly archivedNoteTotal = this._archivedNoteTotal.asReadonly();
 
   private token: string | null = null;
   private apiUrl = environment.apiUrl;
@@ -145,6 +167,9 @@ export class StorageService {
     this._chats.set(remote.chats ?? []);
     this._notes.set(remote.notes ?? []);
     this._profile.set(remote.profile ?? null);
+    this._archivedQuestionCounts.set(remote.archivedQuestionCounts ?? {});
+    this._archivedNoteCounts.set(remote.archivedNoteCounts ?? {});
+    this._archivedNoteTotal.set(remote.archivedNoteTotal ?? 0);
     const merged = remote.settings ? { ...DEFAULT_SETTINGS, ...remote.settings } : { ...DEFAULT_SETTINGS };
     this._settings.set(merged);
     this.appliedRefs = this.currentRefs();
@@ -501,28 +526,46 @@ export class StorageService {
    */
   private async fetchAll(since: string | null = null): Promise<ApiData | null> {
     try {
-      const token = await this.getAuthToken();
       const query = since ? `?since=${encodeURIComponent(since)}` : '';
-      const res = await fetch(`${this.apiUrl}/data${query}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        throw new Error(`Failed to load data from the server (HTTP ${res.status}).`);
-      }
-      const meta = await res.json() as { url?: string; etag?: string; unchanged?: boolean };
-      if (meta.unchanged) return null;
-      if (!meta.url) throw new Error('Failed to load data from the server (no snapshot URL).');
-      const snap = await fetch(meta.url, { cache: 'no-store' });
-      if (!snap.ok) {
-        throw new Error(`Failed to download data from the server (HTTP ${snap.status}).`);
-      }
-      const data = await snap.json() as ApiData;
-      this.lastEtag = meta.etag ?? null;
-      return data;
+      const result = await this.fetchSnapshot<ApiData>(`/data${query}`);
+      if (!result) return null;
+      this.lastEtag = result.etag;
+      return result.data;
     } catch (err) {
       console.error('[StorageService] fetchAll failed:', err);
       throw err instanceof Error ? err : new Error('Failed to load data from the server.');
     }
+  }
+
+  /** GET a snapshot route ({url, etag} or {unchanged}) and download the gzip
+   * JSON it points to. Null when the server answered "unchanged". */
+  private async fetchSnapshot<T>(path: string): Promise<{ data: T; etag: string | null } | null> {
+    const token = await this.getAuthToken();
+    const res = await fetch(`${this.apiUrl}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(`Failed to load data from the server (HTTP ${res.status}).`);
+    const meta = await res.json() as { url?: string; etag?: string; unchanged?: boolean };
+    if (meta.unchanged) return null;
+    if (!meta.url) throw new Error('Failed to load data from the server (no snapshot URL).');
+    const snap = await fetch(meta.url, { cache: 'no-store' });
+    if (!snap.ok) throw new Error(`Failed to download data from the server (HTTP ${snap.status}).`);
+    return { data: await snap.json() as T, etag: meta.etag ?? null };
+  }
+
+  /** Archived content (all archived certifications, or one with `packId`):
+   * their questions and the notes that show only in them. Read straight from
+   * the server and never kept in the app's state. Used by the backup. */
+  async fetchArchived(packId?: string): Promise<ArchivedContent> {
+    const query = packId ? `?packId=${encodeURIComponent(packId)}` : '';
+    const result = await this.fetchSnapshot<ArchivedContent>(`/data/archived${query}`);
+    return { questions: result?.data.questions ?? [], notes: result?.data.notes ?? [] };
+  }
+
+  /** Whether the scope (one certification, or all) holds archived content not loaded in memory. */
+  hasArchivedContent(packId: string | null): boolean {
+    const q = this._archivedQuestionCounts();
+    const n = this._archivedNoteCounts();
+    if (packId) return (q[packId] ?? 0) > 0 || (n[packId] ?? 0) > 0;
+    return Object.values(q).some((c) => c > 0) || this._archivedNoteTotal() > 0;
   }
 
   /** Debounced per-item sync — see diffAndSync below. Keyed by `${kind}:${id}`

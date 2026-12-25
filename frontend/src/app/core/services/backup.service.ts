@@ -1,6 +1,7 @@
+import { Question } from '../models/question.model';
 import { Injectable, inject } from '@angular/core';
 import JSZip from 'jszip';
-import { StorageService } from './storage.service';
+import { ArchivedContent, StorageService } from './storage.service';
 import { NotesService } from './notes.service';
 import { noteInPack } from '../utils/note-scope.util';
 import { sameAuthorName } from '../models/author.model';
@@ -30,7 +31,9 @@ export class BackupService {
   private readonly notes = inject(NotesService);
 
   async build(onProgress?: (done: number, total: number) => void): Promise<Blob> {
-    const noteList = this.storage.getNotes();
+    // Archived content is not in memory; fetched here so the backup stays complete.
+    const archived = await this.archived(null);
+    const noteList = [...this.storage.getNotes(), ...archived.notes];
     const notes = [];
     for (let i = 0; i < noteList.length; i++) {
       const note = noteList[i];
@@ -45,7 +48,7 @@ export class BackupService {
       packs: this.storage.getPacks(),
       banks: this.storage.getBanks(),
       authors: this.storage.getAuthors(),
-      questions: this.storage.getQuestions(),
+      questions: [...this.storage.getQuestions(), ...archived.questions],
       notes,
       scripts: this.storage.getScripts(),
       chats: this.storage.getChats(),
@@ -65,8 +68,10 @@ export class BackupService {
     // backup also carries the notes it shares with others (all, a provider).
     const pack = packId ? this.storage.getPacks().find((p) => p.id === packId) : undefined;
     const existing = new Set(this.storage.getPacks().map((p) => p.id));
+    const archived = await this.archived(packId);
     const allNotes = this.storage.getNotes();
-    const noteList = packId ? (pack ? allNotes.filter((n) => noteInPack(n, pack, existing)) : []) : allNotes;
+    const inScope = packId ? (pack ? allNotes.filter((n) => noteInPack(n, pack, existing)) : []) : allNotes;
+    const noteList = [...inScope, ...archived.notes];
     const notes = [];
     for (let i = 0; i < noteList.length; i++) {
       const note = noteList[i];
@@ -80,13 +85,21 @@ export class BackupService {
       certifications: packId ? this.storage.getPacks().filter((p) => p.id === packId) : this.storage.getPacks(),
       banks,
       authors: packId ? authors.filter((a) => banks.some((b) => sameAuthorName(b.author, a.name))) : authors,
-      questions: inPack(this.storage.getQuestions()),
+      questions: [...inPack(this.storage.getQuestions()), ...archived.questions],
       notes,
       transcripts: inPack(this.storage.getScripts()),
       chats: inPack(this.storage.getChats()),
       attempts: inPack(await this.storage.listAttempts()),
       ...(packId ? {} : { settings: this.storage.getSettings(), profile: this.storage.getProfile() }),
     };
+  }
+
+  /** Archived content in scope, which GET /data leaves out of memory.
+   * Skips the request when the scope holds none. */
+  private async archived(packId: string | null): Promise<ArchivedContent> {
+    return this.storage.hasArchivedContent(packId)
+      ? this.storage.fetchArchived(packId ?? undefined)
+      : { questions: [], notes: [] };
   }
 
   /** A ZIP with one `<table>.json` per table plus a `manifest.json` with the counts. */

@@ -4,11 +4,12 @@ import { Question } from '../../core/models/question.model';
 import { QuestionsService } from '../../core/services/questions.service';
 import { QuestionItemComponent } from './question-item.component';
 import { I18nService } from '../../core/i18n/i18n.service';
+import { KeywordFilterComponent } from '../../shared/components/keyword-filter.component';
 
 @Component({
   selector: 'app-question-list',
   standalone: true,
-  imports: [QuestionItemComponent, FormsModule],
+  imports: [QuestionItemComponent, FormsModule, KeywordFilterComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="ui-card list-card">
@@ -26,26 +27,13 @@ import { I18nService } from '../../core/i18n/i18n.service';
         }
       </header>
 
-      <div class="search-bar">
-        <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-          <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35"/>
-        </svg>
-        <input
-          type="text"
-          class="search-input"
-          [placeholder]="i18n.t('questionList.searchPlaceholder')"
-          [ngModel]="questionsService.searchQuery()"
-          (ngModelChange)="onSearchChange($event)"
-          [attr.aria-label]="i18n.t('questionList.searchPlaceholder')"
-        />
-        @if (questionsService.searchQuery()) {
-          <button type="button" class="search-clear" (click)="onSearchClear()" [attr.aria-label]="i18n.t('questionList.clearSearch')">
-            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 6L6 18M6 6l12 12"/>
-            </svg>
-          </button>
-        }
-      </div>
+      <app-keyword-filter
+        [query]="questionsService.searchQuery()"
+        (queryChange)="onSearchChange($event)"
+        [label]="i18n.t('questionList.searchPlaceholder')"
+        [matched]="questionsService.searchResults().length"
+        [total]="questionsService.searchPool().length"
+      />
       @if (questionsService.isSearching()) {
         <label class="search-toggle">
           <input
@@ -142,50 +130,6 @@ import { I18nService } from '../../core/i18n/i18n.service';
         flex-direction: column;
         gap: var(--space-xs);
       }
-      .search-bar {
-        display: flex;
-        align-items: center;
-        gap: var(--space-xs);
-        padding: 0 var(--space-sm);
-        border-radius: var(--radius-md);
-        border: 1px solid var(--bg-border);
-        background: var(--bg-input);
-        height: 36px;
-      }
-      .search-bar:focus-within {
-        border-color: var(--color-purple);
-      }
-      .search-icon {
-        flex-shrink: 0;
-        color: var(--text-muted);
-      }
-      .search-input {
-        flex: 1;
-        min-width: 0;
-        border: none;
-        background: transparent;
-        color: var(--text-primary);
-        font-size: var(--font-size-sm);
-        outline: none;
-      }
-      .search-input::placeholder {
-        color: var(--text-faint);
-      }
-      .search-clear {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 20px;
-        height: 20px;
-        border-radius: 50%;
-        background: var(--bg-elevated);
-        color: var(--text-muted);
-        flex-shrink: 0;
-      }
-      .search-clear:hover {
-        background: var(--bg-border);
-        color: var(--text-primary);
-      }
       .search-toggle {
         display: flex;
         align-items: center;
@@ -251,10 +195,6 @@ export class QuestionListComponent {
 
   onSearchChange(value: string): void {
     this.questionsService.setSearchQuery(value);
-  }
-
-  onSearchClear(): void {
-    this.questionsService.setSearchQuery('');
   }
 
   onToggleAllPacks(all: boolean): void {

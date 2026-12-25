@@ -9,7 +9,7 @@ AI-powered study app for IT certification exams and public-service exams (civil 
 The app is organized around the certification: **Certification → Question banks → Questions**, with everything else (mock exams, notes, transcripts, chat, performance) inside that certification's workspace.
 
 - **Study goal** — on first login the student picks IT certification exams or public-service exams; each certification or public exam keeps its own type, and the goal can be changed in Profile. A public exam has an exam board, agency, position, exam date and subjects instead of the certification catalog fields
-- **Home** — your certifications with question/bank/note/attempt counts, archiving (a certification leaves Home and becomes read-only without being deleted, with "Show archived" to list them again), a catalog of suggested certifications filtered by ecosystem (AWS, Azure, Google Cloud, Kubernetes, Terraform, Linux, MongoDB, Anthropic, others) and ranked by your profile, an add/edit certification editor prefilled from the catalog, and a one-click starter kit with sample data
+- **Home** — your certifications with question/bank/note/attempt counts, archiving (a certification leaves Home and becomes read-only without being deleted, and its questions are no longer loaded when the app opens, which keeps it light; "Show archived" lists them again and unarchiving loads the questions back), a catalog of suggested certifications filtered by ecosystem (AWS, Azure, Google Cloud, Kubernetes, Terraform, Linux, MongoDB, Anthropic, others) or by a text search on name, code or description, and ranked by your profile, an add/edit certification editor prefilled from the catalog, and a one-click starter kit with sample data
 - **Question banks** — one bank per practice exam of the certification, identified by author/vendor and version (plus source link and notes), grouped by author, with a per-domain breakdown that doubles as a filter and a unified "all questions" view
 - **Question reviews** — paste a multiple-choice question, get a structured review (concepts, correct answer reasoning, incorrect alternatives analysis), or paste a ready-made one
 - **Bulk import** — upload an exam file into a bank; AI extracts every question for human review (see below)
@@ -70,7 +70,8 @@ graph LR
 ├── docs/                     # Documentation
 │   ├── architecture.md       # System architecture + diagrams
 │   ├── backend.md            # Backend (Terraform, Lambdas, API, DynamoDB)
-│   └── frontend.md           # Frontend (Angular, services, prompts, export)
+│   ├── frontend.md           # Frontend (Angular, services, prompts, export)
+│   └── data-loading.md       # How data loads, refreshes, and what archiving leaves out
 └── README.md                 # This file
 ```
 

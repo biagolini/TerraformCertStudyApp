@@ -401,11 +401,86 @@ def get_all():
         elif sk.startswith("CHAT#"):
             result["chats"].append(data)
 
+    # Archived content is left out of the payload: archiving means the student
+    # no longer studies that certification, and its questions are the bulk of
+    # the dataset. Left out: its questions, and the notes that show ONLY in
+    # archived certifications. Notes shared with an active certification, a
+    # provider or all certifications still load. Only the counts travel (Home
+    # shows them); GET /data/archived returns the content on demand (backup),
+    # and unarchiving brings it back with the next GET /data.
+    # See docs/data-loading.md.
+    archived = {p.get("id") for p in result["packs"] if p.get("archivedAt")}
+    existing = {p.get("id") for p in result["packs"]}
+    archived_counts = {}
     for item in _query_all_items(questions_table, pk):
         data = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
-        result["questions"].append(data)
+        if data.get("packId") in archived:
+            archived_counts[data["packId"]] = archived_counts.get(data["packId"], 0) + 1
+        else:
+            result["questions"].append(data)
+    result["archivedQuestionCounts"] = archived_counts
+
+    kept_notes, note_counts, note_total = [], {}, 0
+    for note in result["notes"]:
+        packs = _archived_only_note_packs(note, archived, existing)
+        if packs:
+            note_total += 1
+            for pack_id in packs:
+                note_counts[pack_id] = note_counts.get(pack_id, 0) + 1
+        else:
+            kept_notes.append(note)
+    result["notes"] = kept_notes
+    result["archivedNoteCounts"] = note_counts
+    result["archivedNoteTotal"] = note_total
 
     return _snapshot_response(pk, result)
+
+
+def _archived_only_note_packs(note, archived, existing):
+    """The certifications a note shows in, when every one of them is archived;
+    None otherwise. Mirrors the frontend's resolveScope (note-scope.util.ts):
+    links to deleted certifications are ignored, and a note with no remaining
+    link behaves as shared with all certifications, so it always loads."""
+    scope = note.get("scope") if isinstance(note.get("scope"), dict) else {}
+    if scope.get("all") or scope.get("providers"):
+        return None
+    pack_ids = {i for i in (scope.get("packIds") or []) if isinstance(i, str) and i in existing}
+    if pack_ids and pack_ids <= archived:
+        return pack_ids
+    return None
+
+
+@app.route("/data/archived", methods=["GET"])
+def get_archived_content():
+    """What GET /data leaves out for archived certifications: their questions
+    and the notes that show only in archived certifications. Optional
+    `?packId=` narrows it to one certification. Served like GET /data (gzip
+    snapshot behind a presigned URL), since it can outgrow a Lambda response."""
+    pk = _user_pk()
+    if not pk:
+        return _error("Unauthorized", 401)
+    only = request.args.get("packId")
+    packs, notes = [], []
+    for item in _query_all_items(table, pk):
+        sk = item["sk"]
+        if not (sk.startswith("PACK#") or sk.startswith("NOTE#")):
+            continue
+        data = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
+        (packs if sk.startswith("PACK#") else notes).append(data)
+    existing = {p.get("id") for p in packs}
+    archived = {p.get("id") for p in packs if p.get("archivedAt")}
+    wanted = archived & {only} if only else archived
+    result = {"questions": [], "notes": []}
+    if wanted:
+        for item in _query_all_items(questions_table, pk):
+            data = json.loads(item["data"]) if isinstance(item.get("data"), str) else item.get("data", {})
+            if data.get("packId") in wanted:
+                result["questions"].append(data)
+        for note in notes:
+            note_packs = _archived_only_note_packs(note, archived, existing)
+            if note_packs and note_packs & wanted:
+                result["notes"].append(note)
+    return _snapshot_response(pk, result, name="archived")
 
 
 # Presigned snapshot URL lifetime. The browser fetches it right away, so a few
@@ -413,7 +488,7 @@ def get_all():
 SNAPSHOT_URL_TTL_SECONDS = 300
 
 
-def _snapshot_response(pk, result):
+def _snapshot_response(pk, result, name="data"):
     """Hand the dataset to the browser through S3 instead of the response body.
 
     A buffered Lambda response is capped at 6 MB (hard limit), and the
@@ -432,7 +507,7 @@ def _snapshot_response(pk, result):
     if request.args.get("since") == etag:
         return _json({"unchanged": True, "etag": etag})
 
-    key = f"snapshots/{pk.removeprefix('USER#')}/data.json.gz"
+    key = f"snapshots/{pk.removeprefix('USER#')}/{name}.json.gz"
     s3.put_object(
         Bucket=SNAPSHOTS_BUCKET_NAME,
         Key=key,

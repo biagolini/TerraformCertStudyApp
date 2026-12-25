@@ -1,7 +1,8 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Question, withValidLetters, DisregardReason } from '../models/question.model';
 import { DEFAULT_DOMAIN } from '../models/settings.model';
-import { searchQuestions } from '../utils/search.util';
+import { hasKeywords, searchQuestions } from '../utils/search.util';
+import { SettingsService } from './settings.service';
 import { PacksService } from './packs.service';
 import { StorageService, isArchivedResponse } from './storage.service';
 
@@ -9,6 +10,7 @@ import { StorageService, isArchivedResponse } from './storage.service';
 export class QuestionsService {
   private readonly storage = inject(StorageService);
   private readonly packs = inject(PacksService);
+  private readonly settings = inject(SettingsService);
 
   private readonly state = signal<Question[]>([]);
   private readonly selectedIdsState = signal<ReadonlySet<string>>(new Set());
@@ -57,14 +59,16 @@ export class QuestionsService {
   readonly searchQuery = this.searchQueryState.asReadonly();
   readonly searchAllPacks = this.searchAllPacksState.asReadonly();
 
+  /** The questions a search runs over (the bank view, or every certification). */
+  readonly searchPool = computed(() => (this.searchAllPacksState() ? this.allQuestions() : this.visible()));
+
   readonly searchResults = computed(() => {
     const query = this.searchQueryState();
-    if (!query.trim()) return [];
-    const pool = this.searchAllPacksState() ? this.allQuestions() : this.visible();
-    return searchQuestions(pool, query);
+    if (!hasKeywords({ query })) return [];
+    return searchQuestions(this.searchPool(), { query, ...this.settings.keywordOptions() });
   });
 
-  readonly isSearching = computed(() => this.searchQueryState().trim().length > 0);
+  readonly isSearching = computed(() => hasKeywords({ query: this.searchQueryState() }));
 
   constructor() {
     // Load from storage when ready

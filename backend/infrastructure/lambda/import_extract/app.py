@@ -661,7 +661,11 @@ def _extract_question(chunk, pk, sub, job_id, question_id, pack_id, model_id, hi
     pack = _load_pack(pk, pack_id)
     domain_names = _pack_domain_names(pack)
 
-    user_text = _build_user_text(chunk)
+    source_text = _chunk_source_text(chunk)
+    user_text = _build_user_text(chunk, source_text)
+    image_sections = _image_sections(source_text, image_keys) if chunk.get("kind") == "markdown" else {}
+    if image_sections:
+        user_text += "\n\n" + _image_position_note(image_sections)
     if domain_names:
         user_text += "\n\nReminder — the \"domain\" field must be exactly one of: " + ", ".join(domain_names)
     if hint:
@@ -767,6 +771,14 @@ def _extract_question(chunk, pk, sub, job_id, question_id, pack_id, model_id, hi
         target = classification.get("target")
         if target not in VALID_IMAGE_TARGETS:
             target = "unplaced"
+        if target == "stem" and image_sections.get(i) == "explanation":
+            # Safety net for the rule the prompt already states: an image that
+            # sits after the source's first explanation marker belongs to an
+            # explanation, never to the stem. Observed on real imports: 58 of
+            # 60 "stem" images were inside the explanation (the model followed
+            # phrasing such as "as shown below" in the explanation text).
+            print(json.dumps({"event": "image_stem_demoted", "questionId": question_id, "index": i}))
+            target = "generalComment"
         alt_letter = letter_map.get(classification.get("alternativeLetter"))
         if target in ("alternativeText", "alternativeComment") and alt_letter not in valid_letters:
             # Can't anchor to a nonexistent alternative — surface it instead
@@ -895,16 +907,56 @@ def _paper_fields(chunk, stem, alternatives):
     return stem, applied["alternatives"], fields
 
 
-def _build_user_text(chunk):
+def _chunk_source_text(chunk):
+    """The chunk's text from scratch/ (paper and Markdown/HTML chunks), or ""
+    for a PDF results export, which is sent as page images only. Chunk text
+    lives in scratch/ rather than inline in the chunk: a raw chunk embedded in
+    Step Functions state blew past its 256KB limit for a ~75-question exam."""
+    if chunk["kind"] not in ("paper", "markdown"):
+        return ""
+    return s3.get_object(Bucket=ASSETS_BUCKET_NAME, Key=chunk["textKey"])["Body"].read().decode("utf-8")
+
+
+# Start of the explanation part of a practice-exam export, per line: each
+# alternative's "Explanation" box and the final "Overall explanation", in the
+# interface languages exports come in. Line-anchored so prose that merely
+# mentions an explanation, or the "Explain this further" link in the header,
+# never counts.
+EXPLANATION_MARKER_RE = re.compile(
+    r"(?im)^[ \t>*#_-]*(overall explanation|explanation|explica[cç][aã]o( geral)?|explicaci[oó]n( general)?|spiegazione( generale)?)\b"
+)
+
+
+def _image_sections(text, image_keys):
+    """Where each supplied image is referenced in the source text: "question"
+    (before the first explanation marker) or "explanation" (after it). Images
+    whose reference cannot be found, or texts without any marker, are left
+    out: there is nothing reliable to say about them."""
+    marker = EXPLANATION_MARKER_RE.search(text or "")
+    if not marker:
+        return {}
+    sections = {}
+    for i, key in enumerate(image_keys):
+        pos = text.find(os.path.basename(key))
+        if pos >= 0:
+            sections[i] = "explanation" if pos > marker.start() else "question"
+    return sections
+
+
+def _image_position_note(sections):
+    lines = [
+        f"- image {i}: referenced "
+        + ("AFTER the source's explanation began, so it illustrates an explanation; never classify it as \"stem\""
+           if where == "explanation" else "in the question part, before any explanation")
+        for i, where in sorted(sections.items())
+    ]
+    return "Where each image appears in the source text:\n" + "\n".join(lines)
+
+
+def _build_user_text(chunk, text=""):
     if chunk["kind"] == "paper":
-        text = s3.get_object(Bucket=ASSETS_BUCKET_NAME, Key=chunk["textKey"])["Body"].read().decode("utf-8")
         return f"Question {chunk.get('number')} of the exam paper (plain PDF text):\n\n" + text
     if chunk["kind"] == "markdown":
-        # Chunk text lives in scratch/ (not inline in the chunk itself) — a
-        # raw markdown chunk per question, embedded directly in Step
-        # Functions state, blew past its 256KB state-size limit for a real
-        # ~75-question exam.
-        text = s3.get_object(Bucket=ASSETS_BUCKET_NAME, Key=chunk["textKey"])["Body"].read().decode("utf-8")
         return (
             "Raw exam chunk (Markdown, possibly with duplicated headings and "
             "meaningless 'Correct'/'Incorrect' placeholder lines):\n\n" + text

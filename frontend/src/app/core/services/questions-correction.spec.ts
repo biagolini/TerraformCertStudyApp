@@ -7,6 +7,8 @@ import { ExportService } from './export.service';
 import { PacksService } from './packs.service';
 import { QuestionsService } from './questions.service';
 import { StorageService } from './storage.service';
+import { SettingsService } from './settings.service';
+import { DEFAULT_KEYWORD_OPTIONS } from '../utils/search.util';
 
 const pack: Pack = { id: 'p', name: 'Sample Certification', description: '', version: '', domains: [], color: '', createdAt: 0, updatedAt: 0 };
 
@@ -50,6 +52,7 @@ describe('QuestionsService.applyCorrection', () => {
       providers: [
         { provide: StorageService, useValue: storage },
         { provide: PacksService, useValue: { activePack: () => pack } },
+        { provide: SettingsService, useValue: { keywordOptions: () => DEFAULT_KEYWORD_OPTIONS } },
       ],
     });
     service = TestBed.inject(QuestionsService);
