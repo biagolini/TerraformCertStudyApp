@@ -19,8 +19,7 @@ This folder contains the local [Kiro CLI](https://kiro.dev) configuration. These
     ├── structure.md             ← where things live
     ├── ui-icons.md              ← icons and visual symbols (no emojis)
     ├── ui-consistency.md        ← reuse existing controls and patterns before creating new UI
-    ├── frontend.md              ← Angular conventions, design tokens, i18n, sync
-    └── design-system.md         ← design-system mirror rules
+    └── frontend.md              ← Angular conventions, design tokens, i18n, sync, design-system mirror
 ```
 
 ## Steering vs. Documentation (an intentional split)
@@ -42,7 +41,7 @@ The same rules exist for Claude Code in the root `CLAUDE.md`. The two are kept e
 | `prompt` | Agent identity and working style. Kept deliberately thin, since conventions live in steering rather than being duplicated here |
 | `tools` | Available tools (read/write files, run commands, AWS access, MCP tools) |
 | `toolsSettings` | Per-tool settings; read-only AWS and shell operations are auto-approved, plus the same command allowlist as `.claude/settings.json` (`terraform version/fmt/validate/plan/init`, `npm start/test/run`, `git status/diff/log/show`). `terraform apply` is deliberately not on it |
-| `resources` | Files always loaded into context: the steering rules |
+| `resources` | The steering rules (always loaded) and the skills (`skill://`, only their name and description until a task needs one) |
 | `hooks` | `agentSpawn` prints one line with the Terraform and Node versions (the same command and 15 s timeout as Claude Code's `SessionStart` hook) to confirm both toolchains are present |
 
 Note: custom agents do not load steering automatically, which is why `resources` declares `file://.kiro/steering/**/*.md` explicitly.
@@ -89,3 +88,20 @@ Local configuration takes precedence over global for same-named entries.
 - [MCP Servers for AWS — awslabs/mcp](https://github.com/awslabs/mcp)
 - [HashiCorp Terraform MCP Server](https://github.com/hashicorp/terraform-mcp-server)
 - [Model Context Protocol specification](https://modelcontextprotocol.io)
+
+## Steering vs. skills
+
+Steering is for rules that must hold on every task, and costs context on every turn, so it stays short: conventions, verification, what must never happen. A rule belongs in steering when breaking it in any new chat would leave an inconsistency behind (the per-page width caps that crept into the workspace screens are the example: each chat picked its own value because no rule said otherwise).
+
+Skills are for procedures used now and then: a step-by-step workflow with commands and checks, loaded only when the request matches the skill's description (Kiro's progressive disclosure: only `name` and `description` are read at startup). Bulk-syncing notes, deploying with its checks, and updating the design-system mirror are the ones here. Each was split so the always-loaded part keeps only the rule (for example: a token change is mirrored to `design-system/styles.css`) and the skill holds the steps. Custom agents load skills only when listed in `resources`, which is why `local-agent.json` has the `skill://` entries (see "Shared skills" below).
+
+A rule that can be checked by a script should also be one: `frontend/scripts/check-*.mjs` (i18n keys, no emoji, layout width) catch what a rule in prose may miss.
+
+## Shared skills (Kiro and Claude Code)
+
+Skills live once in `../.claude/skills/<name>/SKILL.md`, as real folders, and both tools read that same folder:
+
+- Claude Code reads `.claude/skills/` natively.
+- Kiro reads it because `local-agent.json` lists `skill://.claude/skills/*/SKILL.md` in `resources` (custom agents load only the skills listed there; the `skill://` scheme accepts any path).
+
+There are no symlinks, so a clone works the same on macOS, Linux and Windows. Frontmatter uses only the Agent Skills fields both tools read (`name`, `description`); Claude-only fields such as `disable-model-invocation` are not used, since Kiro would ignore them. To add a skill, create `.claude/skills/<name>/SKILL.md`; nothing else to run.

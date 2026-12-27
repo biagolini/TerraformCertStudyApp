@@ -214,8 +214,6 @@ import { hasKeywords, KeywordFilter } from '../../core/utils/search.util';
         flex-direction: column;
         gap: var(--space-md);
         padding: var(--space-lg);
-        max-width: 640px;
-        margin: 0 auto;
       }
       .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); }
       .card-header h2 { font-size: var(--font-size-xl); margin-bottom: var(--space-xs); }

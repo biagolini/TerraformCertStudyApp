@@ -48,8 +48,6 @@ import { I18nService } from '../../core/i18n/i18n.service';
         background: var(--bg-surface);
         border-radius: var(--radius-lg);
         box-shadow: var(--shadow-sm);
-        max-width: 960px;
-        margin: 0 auto;
       }
       .back-link {
         display: inline-flex;

@@ -7,6 +7,8 @@ export interface CopyableQuestion {
   stem: string;
   alternatives: { letter: string; text: string; isCorrect: boolean; comment?: string }[];
   generalComment?: string | null;
+  /** The student's own note on the question; emitted last, only when not empty. */
+  studentNote?: string | null;
 }
 
 export interface QuestionCopyLabels {
@@ -27,6 +29,8 @@ export interface QuestionCopyLabels {
   /** "Correct option(s): X" — several. */
   correctMany: string;
   generalComment: string;
+  /** `# Student note` heading. */
+  studentNoteHeading?: string;
 }
 
 export interface QuestionCopyOptions {
@@ -43,7 +47,11 @@ export function formatQuestionForCopy(question: CopyableQuestion, options: Quest
   // over several lines (or hold its own list/code), where an inline `A) …`
   // would blur the boundary between one option and the next.
   for (const alt of question.alternatives) parts.push('', `## ${alt.letter}`, '', alt.text.trim());
-  if (!options.reveal) return parts.join('\n').trim() + '\n';
+  // The student's own note is theirs to share at any time (it never holds the
+  // answer key), so it closes the copy whether or not the answer is revealed.
+  const note = question.studentNote?.trim();
+  const withNote = (out: string[]) => (note ? [...out, '', `# ${labels.studentNoteHeading ?? 'Student note'}`, '', note] : out);
+  if (!options.reveal) return withNote(parts).join('\n').trim() + '\n';
 
   const correct = question.alternatives.filter((a) => a.isCorrect).map((a) => a.letter);
   const correctList = correct.join(', ') || '-';
@@ -63,5 +71,5 @@ export function formatQuestionForCopy(question: CopyableQuestion, options: Quest
       parts.push('', `## ${labels.generalComment}`, '', question.generalComment.trim());
     }
   }
-  return parts.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  return withNote(parts).join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }

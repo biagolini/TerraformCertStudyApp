@@ -313,6 +313,19 @@ export class SettingsService {
     this.update((s) => ({ ...s, hideQuestionImages: hide }));
   }
 
+  readonly quizLockSingleSelect = computed(() => this.state().quizLockSingleSelect ?? false);
+  readonly quizLimitMultiSelect = computed(() => this.state().quizLimitMultiSelect ?? true);
+
+  setQuizLockSingleSelect(on: boolean): void {
+    if (on === this.quizLockSingleSelect()) return;
+    this.update((s) => ({ ...s, quizLockSingleSelect: on }));
+  }
+
+  setQuizLimitMultiSelect(on: boolean): void {
+    if (on === this.quizLimitMultiSelect()) return;
+    this.update((s) => ({ ...s, quizLimitMultiSelect: on }));
+  }
+
   readonly quizVerdictFlash = computed(() => this.state().quizVerdictFlash ?? true);
 
   setQuizVerdictFlash(on: boolean): void {

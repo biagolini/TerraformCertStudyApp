@@ -342,6 +342,30 @@ import { BUILD_TIME_ISO, formatBuildTime } from '../../core/build-info';
             <button
               type="button"
               class="ui-switch"
+              [class.on]="settings.quizLockSingleSelect()"
+              (click)="settings.setQuizLockSingleSelect(!settings.quizLockSingleSelect())"
+              role="switch"
+              [attr.aria-checked]="settings.quizLockSingleSelect()"
+              [attr.aria-label]="i18n.t('settings.lockSingleSelect')"
+            ><span class="thumb"></span></button>
+            <span>{{ i18n.t('settings.lockSingleSelect') }}</span>
+          </label>
+          <label class="switch-row">
+            <button
+              type="button"
+              class="ui-switch"
+              [class.on]="settings.quizLimitMultiSelect()"
+              (click)="settings.setQuizLimitMultiSelect(!settings.quizLimitMultiSelect())"
+              role="switch"
+              [attr.aria-checked]="settings.quizLimitMultiSelect()"
+              [attr.aria-label]="i18n.t('settings.limitMultiSelect')"
+            ><span class="thumb"></span></button>
+            <span>{{ i18n.t('settings.limitMultiSelect') }}</span>
+          </label>
+          <label class="switch-row">
+            <button
+              type="button"
+              class="ui-switch"
               [class.on]="verdictFlash()"
               (click)="settings.setQuizVerdictFlash(!verdictFlash())"
               role="switch"

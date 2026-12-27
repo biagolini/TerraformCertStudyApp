@@ -93,6 +93,12 @@ export interface AppSettings {
   /** Instant-feedback mock exam: whether the question navigator (answered and
    * graded questions) is shown beside the question. Missing means shown. */
   quizNavigatorOpen?: boolean;
+  /** Single-answer mock-exam question: refuse a second pick until the first
+   * is unselected (true), instead of replacing it. Missing means replace. */
+  quizLockSingleSelect?: boolean;
+  /** Multi-answer question: refuse picks beyond the number of correct answers.
+   * Missing means refuse (on). */
+  quizLimitMultiSelect?: boolean;
   /** Instant-feedback mock exam: brief centered right/wrong badge after "Check answer". Missing means on. */
   quizVerdictFlash?: boolean;
   /** Study note preview: whether the heading index panel is open, and how

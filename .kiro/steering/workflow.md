@@ -4,7 +4,7 @@ inclusion: always
 
 # How to Work on This Project
 
-Rules for how I want work done here. These rules mirror the project's `CLAUDE.md` (used by Claude Code); if the two ever disagree, `CLAUDE.md` wins, and a rule changed in one should be changed in the other. Keep both 100% in English. `CLAUDE.md` also inherits the shared conventions of the root `CLAUDE.md` in the parent folder, outside this repo (state bucket, account profiles, project layout); this project's files only cover what is specific to it. Project documentation is NOT here: it lives in `docs/` (see the index below) and should be read on demand, not carried in context.
+Rules for how I want work done here. These rules mirror the project's `CLAUDE.md` (used by Claude Code); if the two ever disagree, `CLAUDE.md` wins, and a rule changed in one should be changed in the other. Procedures are skills in `.claude/skills/`, shared by both tools (Claude Code reads that folder natively; Kiro through the `skill://` entry in `local-agent.json`). Keep both 100% in English. `CLAUDE.md` also inherits the shared conventions of the root `CLAUDE.md` in the parent folder, outside this repo (state bucket, account profiles, project layout); this project's files only cover what is specific to it. Project documentation is NOT here: it lives in `docs/` (see the index below) and should be read on demand, not carried in context.
 
 ## Personal Use, Cost First, and Reporting Decisions
 
@@ -20,7 +20,7 @@ The code was generated with more than one AI coding tool and models from many ve
 
 ## Verification (do not skip)
 
-- Frontend changes: run `npx ng test --no-watch`, `npx ng build`, `node scripts/check-i18n-keys.mjs` and `node scripts/check-no-emoji.mjs` from `frontend/`.
+- Frontend changes: run `npx ng test --no-watch`, `npx ng build`, `node scripts/check-i18n-keys.mjs`, `node scripts/check-no-emoji.mjs` and `node scripts/check-layout-width.mjs` from `frontend/`.
 - Lambda changes: at minimum byte-compile the module (`python3 -m py_compile <file>`), and clean up `__pycache__` afterwards.
 - Terraform changes: run `terraform validate` / `terraform plan` from `backend/environments/production` (never apply without asking).
 - Never present a change as done without running what can be run. State explicitly what was verified and what could not be.

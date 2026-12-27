@@ -1,3 +1,5 @@
+import { QuizAnnotatedTextComponent } from './quiz-annotated-text.component';
+import { TextRange } from '../../core/utils/text-range.util';
 import { PacksService } from '../../core/services/packs.service';
 import { IconComponent } from '../../shared/components/icon.component';
 import { TutorDialogComponent } from '../tutor/tutor-dialog.component';
@@ -31,7 +33,7 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
 @Component({
   selector: 'app-quiz-results',
   standalone: true,
-  imports: [IconComponent, DomainBadgeComponent, MarkdownRendererComponent, TutorDialogComponent, QuestionCorrectionComponent, AnswerFeedbackComponent],
+  imports: [IconComponent, DomainBadgeComponent, MarkdownRendererComponent, QuizAnnotatedTextComponent, TutorDialogComponent, QuestionCorrectionComponent, AnswerFeedbackComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="results-card">
@@ -149,11 +151,36 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
             </button>
             @if (expandedId() === row.question.id) {
               <div class="result-row-body">
+                <!-- The stem first: without it the alternatives have no context. -->
+                <!-- Stem and alternatives carry the highlights and strike-throughs
+                     made during the exam. Offsets only fit the text they were made
+                     on, so marks apply only while that text is unchanged. -->
+                <div class="result-stem">
+                  <app-annotated-text
+                    [blockId]="'stem-' + row.question.id"
+                    [text]="row.question.stem"
+                    [highlights]="marksFor(row.question.id, 'stem', row.question.stem, 'highlights')"
+                    [strikethroughs]="marksFor(row.question.id, 'stem', row.question.stem, 'strikethroughs')"
+                  />
+                </div>
+                @if (noteFor(row.question.id); as note) {
+                  <div class="student-note">
+                    <span class="ui-label"><app-icon name="pencil" size="12" /> {{ i18n.t('quizResults.yourNote') }}</span>
+                    <p>{{ note }}</p>
+                  </div>
+                }
                 @for (opt of row.question.alternatives; track opt.letter) {
                   <div class="alt-row" [class.correct]="opt.isCorrect" [class.chosen]="row.answer.selected.includes(opt.letter)">
                     <span class="alt-letter">{{ opt.letter }}</span>
                     <div>
-                      <div class="alt-text"><app-markdown-renderer [source]="opt.text" /></div>
+                      <div class="alt-text">
+                        <app-annotated-text
+                          [blockId]="'alt-' + row.question.id + '-' + opt.letter"
+                          [text]="opt.text"
+                          [highlights]="marksFor(row.question.id, opt.letter, opt.text, 'highlights')"
+                          [strikethroughs]="marksFor(row.question.id, opt.letter, opt.text, 'strikethroughs')"
+                        />
+                      </div>
                       @if (opt.comment) {
                         <div class="alt-comment">
                           <div class="alt-comment-label">
@@ -235,7 +262,13 @@ function itemStatus(answer: QuizAnswer): Exclude<ResultFilter, 'all' | 'flagged'
       .domain-table th[scope='row'] { font-weight: 500; min-width: 160px; }
       .general-comment { margin-top: var(--space-sm); padding: var(--space-sm); border-radius: var(--radius-md); background: var(--bg-elevated); }
       .row-actions { display: flex; align-items: center; justify-content: space-between; margin-top: var(--space-sm); }
-      .results-card { display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); max-width: 680px; margin: 0 auto; }
+      .results-card { display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
+      /* Same look as the runner's marks (see quiz-runner.component.ts). */
+      :host ::ng-deep mark { background: var(--mark-bg); color: var(--mark-fg); border-radius: 2px; }
+      :host ::ng-deep s { text-decoration-color: var(--color-red); }
+      .student-note { padding: var(--space-sm) var(--space-md); border-left: 3px solid var(--color-amber); background: var(--bg-elevated); border-radius: var(--radius-sm); }
+      .student-note p { margin: var(--space-xs) 0 0; white-space: pre-wrap; font-size: var(--font-size-sm); }
+      .result-stem { padding-bottom: var(--space-sm); border-bottom: 1px solid var(--bg-border); margin-bottom: var(--space-sm); }
       .card-header h2 { font-size: var(--font-size-xl); margin-bottom: var(--space-xs); }
       .subtitle { color: var(--text-muted); font-size: var(--font-size-sm); }
       .exam-source { color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
@@ -375,6 +408,27 @@ export class QuizResultsComponent {
 
   timeFor(id: string): number {
     return this.quiz.timeSpentById()[id] ?? 0;
+  }
+
+  /** Saved answers of the attempt on screen, by question id. */
+  private readonly savedAnswers = computed(
+    () => new Map((this.quiz.lastAttempt()?.answers ?? []).map((a) => [a.questionId, a])),
+  );
+
+  /** Highlight or strike-through ranges saved for one block ('stem' or a shown
+   * letter), only when the text shown is the one they were made on (a later
+   * correction would make the offsets point at the wrong words). */
+  marksFor(id: string, block: string, text: string, kind: 'highlights' | 'strikethroughs'): TextRange[] {
+    const saved = this.savedAnswers().get(id);
+    if (!saved) return [];
+    const original = block === 'stem' ? saved.stemSnapshot : saved.alternativesSnapshot.find((a) => a.letter === block)?.text;
+    if (original !== undefined && original !== text) return [];
+    return saved[kind][block] ?? [];
+  }
+
+  /** The student's note on the question during the exam, if any. */
+  noteFor(id: string): string {
+    return this.savedAnswers().get(id)?.note?.trim() ?? '';
   }
 
   feedbackFor(id: string): AnswerFeedback {

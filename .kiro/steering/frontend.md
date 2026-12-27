@@ -32,3 +32,8 @@ How to write Angular code in `frontend/`. Routing, services and deploy detail ar
 - `flushPendingSync()` fires pending per-item writes immediately; call it before anything that pulls remote data (and before a reorder-triggered save), so a pull never discards an unsaved edit.
 - Concurrent edits to the same item are still last-write-wins (no versioning or optimistic concurrency yet). A `visibilitychange` listener re-pulls `/data` when the tab regains focus, throttled to once per 20 seconds.
 - `GET /data` answers with a presigned URL to a gzip snapshot in S3, not the data itself (a buffered Lambda response is capped at 6 MB). A refresh sends `?since=<etag>` and skips the download on `{unchanged: true}`, but only while the local signals still hold what the last pull applied; after any local change it pulls in full, so a refused edit is still replaced by the server copy.
+
+## Design System Mirror
+
+`design-system/` mirrors the tokens and component CSS 1:1. When a token in `_variables.scss` changes, update `design-system/styles.css` in the same change; when `_ui.scss` changes, update `components/ui-primitives.html`. Captured screens are recaptured from the running app, never hand-edited, and only with neutral sample data. The full procedure (captures, publishing to claude.ai/design) is the `design-system-update` skill.
+

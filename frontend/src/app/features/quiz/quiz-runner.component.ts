@@ -356,6 +356,12 @@ import { QuestionCorrectionComponent } from './question-correction.component';
             @if (isMultiSelect()) {
               <p class="multi-hint">{{ i18n.t('quizRunner.selectAnswers', { count: requiredCount() }) }}</p>
             }
+            @if (selectionBlocked(); as reason) {
+              <p class="selection-blocked" role="alert">
+                <app-icon name="alert-triangle" size="14" />
+                {{ reason === 'limit' ? i18n.t('quizRunner.selectionLimit', { count: requiredCount() }) : i18n.t('quizRunner.selectionSingle') }}
+              </p>
+            }
 
             @for (opt of q.alternatives; track opt.letter; let i = $index) {
               <div
@@ -621,7 +627,7 @@ import { QuestionCorrectionComponent } from './question-correction.component';
   styles: [
     `
       :host { display: block; }
-      .runner { display: flex; flex-direction: column; gap: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: var(--space-lg); max-width: 960px; margin: 0 auto; }
+      .runner { display: flex; flex-direction: column; gap: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: var(--space-lg); }
       /* Wraps to a second row when the items do not fit (a phone in instant mode
        * shows progress, clock, pause, navigator and score), instead of pushing
        * the score off the screen. The bar keeps a minimum width, so it never
@@ -723,7 +729,7 @@ import { QuestionCorrectionComponent } from './question-correction.component';
       /* Fixed light-yellow background regardless of theme, so the text color must
        * be fixed too — inheriting the theme's text color left dark-theme's light
        * text unreadable against this background. */
-      :host ::ng-deep mark { background: #fde68a; color: #1a1a1a; border-radius: 2px; }
+      :host ::ng-deep mark { background: var(--mark-bg); color: var(--mark-fg); border-radius: 2px; }
       :host ::ng-deep s { text-decoration-color: var(--color-red); }
 
       .time-up-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-md); padding: var(--space-md); border-radius: var(--radius-md); background: rgba(214, 48, 49, 0.1); border: 1px solid var(--color-red); }
@@ -748,6 +754,10 @@ import { QuestionCorrectionComponent } from './question-correction.component';
       .star-btn.active { color: var(--color-amber); }
       .q-stem { font-size: var(--font-size-base); line-height: 1.55; color: var(--text-primary); margin: 0 0 var(--space-lg); overflow-wrap: anywhere; }
       .multi-hint { font-size: var(--font-size-xs); color: var(--text-muted); margin: 0 0 var(--space-sm); }
+      .selection-blocked {
+        display: flex; align-items: center; gap: var(--space-xs); margin: 0 0 var(--space-sm);
+        font-size: var(--font-size-sm); color: var(--color-red);
+      }
 
       .option-card {
         display: flex; width: 100%; gap: var(--space-sm); align-items: flex-start; text-align: left;
@@ -1301,7 +1311,21 @@ export class QuizRunnerComponent {
     // this alternative, or highlighting/striking option text would also select it.
     const selection = document.getSelection();
     if (selection && !selection.isCollapsed && selection.toString().length > 0) return;
-    this.quiz.toggleOption(letter);
+    const blocked = this.quiz.toggleOption(letter, {
+      lockSingle: this.appSettings.quizLockSingleSelect(),
+      limitMulti: this.appSettings.quizLimitMultiSelect(),
+    });
+    if (blocked) this.flashSelectionBlocked(blocked);
+  }
+
+  /** Why the last click on an alternative was refused, shown above the options for a few seconds. */
+  protected readonly selectionBlocked = signal<'single' | 'limit' | null>(null);
+  private selectionBlockedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private flashSelectionBlocked(reason: 'single' | 'limit'): void {
+    this.selectionBlocked.set(reason);
+    if (this.selectionBlockedTimer) clearTimeout(this.selectionBlockedTimer);
+    this.selectionBlockedTimer = setTimeout(() => this.selectionBlocked.set(null), 3500);
   }
 
   /** WebKit suppresses the synthesized `click` event entirely after
@@ -1526,6 +1550,7 @@ export class QuizRunnerComponent {
           comment: reveal ? this.displayAltComment(alt, i) : '',
         })),
         generalComment: reveal ? this.displayGeneralComment(question) : null,
+        studentNote: this.annotations().note,
       },
       {
         reveal,
@@ -1540,6 +1565,7 @@ export class QuizRunnerComponent {
           correctOne: this.i18n.t('quizRunner.copyCorrectOne'),
           correctMany: this.i18n.t('quizRunner.copyCorrectMany'),
           generalComment: this.i18n.t('reviewViewer.generalComment'),
+          studentNoteHeading: this.i18n.t('quizRunner.copyStudentNote'),
         },
       },
     );

@@ -300,7 +300,7 @@ Phase R is committed separately from the track work so either can be reverted al
 
 The resource prefix `study`, `project_id` and `default_tags` (changing them retags every resource), every bucket, table, function, role, log group, user pool, ECR repository and AgentCore name, the state key `cert-study-app/...` in `backend.hcl`, the Angular project name `it-cert-study-app` (the deploy script reads `frontend/dist` and does not depend on it, but renaming buys the user nothing), the data model names (`Pack`, `packId`, routes, i18n keys), `BACKUP_FORMAT = 'cert-study-backup'`, the GitHub repository name and remote, and the local folder name (renaming it is the user's choice; the parent-folder `CLAUDE.md` reference works either way).
 
-The design-system project on claude.ai/design is looked up by its name, "Cert Study Assistant". Its documented name changes only when the user renames that project; until then the lookup name in `design-system.md` and `design-system/README.md` stays.
+The design-system project on claude.ai/design is looked up by its name, "Cert Study Assistant". Its documented name changes only when the user renames that project; until then the lookup name in the `design-system-update` skill (`.kiro/skills/`) and `design-system/README.md` stays.
 
 ### 9.3 Expected `terraform plan` for the domain switch
 

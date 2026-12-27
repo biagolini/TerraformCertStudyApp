@@ -11,15 +11,18 @@ plus a Step Functions pipeline and a review agent for AI exam import),
 single-table DynamoDB — all provisioned with Terraform. See `README.md` and
 `docs/architecture.md` for the full picture.
 
-Previously scaffolded with Kiro. As of 2026-08 this project is worked on
-with Claude Code — this file is what future sessions read. `.kiro/steering/`
-carries the same rules in Kiro's format, so the project stays portable
-between the two tools: when you add or change a rule here, update the
-matching steering file too (and keep both 100% in English). If they ever
-disagree, this file wins. It also inherits the shared conventions in the root
-`/Users/biagolini/DevEnv/Terraform/CLAUDE.md` (state bucket, account
-profiles, project layout) — this file only covers what's specific to this
-project.
+This project is worked on with both Kiro and Claude Code. The rules live in
+two mirrored places, and a rule changed in one is changed in the other (both
+100% in English; if they disagree, this file wins): this file for Claude
+Code, and `.kiro/steering/` for Kiro. Procedures used now and then (deploy and
+verify, design-system update, bulk note sync) are **skills**, kept once in
+`.claude/skills/` (real folders, no symlinks, so a clone works on any OS) and
+shared by both tools: Claude Code reads that folder natively, Kiro through
+`skill://.claude/skills/*/SKILL.md` in `.kiro/agents/local-agent.json`.
+A skill loads only when a task needs it, so this file keeps the rules and the
+skill keeps the steps. It also inherits the shared conventions in the parent
+folder's `CLAUDE.md`, outside this repo (state bucket, account profiles,
+project layout); this file only covers what's specific to this project.
 
 ## What this project is (and is not)
 
@@ -121,14 +124,14 @@ cd frontend
 npm start                 # ng serve on :4200
 npm run build
 npm test
+node scripts/check-i18n-keys.mjs     # every en.ts key in pt/es/it
+node scripts/check-no-emoji.mjs      # icons only through <app-icon>
+node scripts/check-layout-width.mjs  # workspace screens never cap their width
 
-# Deploy (builds Angular, syncs to S3, invalidates CloudFront when
-# frontend_deploy_enabled = true in terraform.tfvars)
-cd backend/environments/production
-terraform init -backend-config=backend.hcl
-terraform plan -out=tfplan
-terraform apply tfplan
 ```
+
+Deploying (validate, plan, apply, imports, production checks) is the
+`deploy-and-verify` skill. Never run `terraform apply` without the user asking.
 
 ## Terraform conventions
 
@@ -155,6 +158,13 @@ Angular 21, standalone components, Signals, `OnPush` everywhere, plain SCSS
   `--text-*`, `--color-*`, `--space-*`, `--radius-*` tokens. `LoginComponent`
   used to be the one known holdout on this — it's now on tokens too, so there
   are no remaining exceptions.
+- **Page width**: every screen under `/exam/:packId/...` is as wide as the
+  workspace header and tabs; only `exam-workspace.component.ts` caps it. A
+  page or card inside it never sets its own `max-width` (use `.ui-page`, whose
+  cap `.ws-body .ui-page` lifts). Global pages, modals and controls keep fixed
+  widths. `scripts/check-layout-width.mjs` enforces it.
+- **Fix every copy**: when an inconsistency is reported on one screen, grep
+  the app for the same pattern and fix all occurrences in the same change.
 - **i18n**: the interface ships in English, Portuguese, Spanish, and Italian.
   `core/i18n/i18n.service.ts` (`I18nService`) exposes `lang` (a signal
   derived from `SettingsService.interfaceLanguage`) and `t(key, params?)`;
@@ -195,33 +205,38 @@ Angular 21, standalone components, Signals, `OnPush` everywhere, plain SCSS
   reload; `syncStatus` / `lastError` / `lastSyncedAt` signals drive the
   header's `SyncStatusComponent` and the Settings drawer's sync row.
 
+## AI prompts are product surface
+
+Prompts under `backend/infrastructure/lambda/import_extract/` and the review
+prompt in `bedrock.service.ts` are product, not incidental strings. Quality of
+output beats speed or cost when choosing a model or setting. Never trust the
+model to obey an instruction that matters: back it up with a deterministic
+safety net in code (the model is told to drop source-export UI chrome from a
+stem, and `_strip_chrome_prefix` strips it anyway; image placement is checked
+against the source position). Bulk-imported questions are drafts for human
+review before promotion; keep that step intact.
+
+## UI consistency
+
+Reuse before creating: before writing a control, find the same kind of
+control in `features/` or `shared/components/` and copy its structure, and use
+the `ui-*` primitives in `src/styles/_ui.scss`. Shared controls already in the
+app (sort menu, `<app-keyword-filter>` with `search.util.ts`,
+`<app-source-links>`, `<app-disregard-control>`, `<app-answer-feedback>`) are
+listed in `.kiro/steering/ui-consistency.md`. No native `<select>` in toolbars
+or headers. Icons only through `<app-icon>`, never emojis or Unicode
+pictographs. How data loads (the `GET /data` snapshot, what archiving leaves
+out) is in `docs/data-loading.md`.
+
 ## Design system
 
 `design-system/` mirrors `frontend/src/styles/_variables.scss` and the real
-component CSS 1:1 (not generated from a compiled component library — this is
-Angular, not React). `foundations/`, `components/` (except `app-shell.html`)
-and `screens/login.html` are hand-authored; `app-shell.html` and the other
-`screens/` are captured from the running app
-(rendered DOM plus the CSS rules that apply to it) with real account data
-replaced by neutral samples — `design-system/README.md` explains how, and a
-changed screen is recaptured rather than hand-edited. It is published to a
-claude.ai/design project named **"Cert Study Assistant"** via
-the `DesignSync` tool, kept in sync **by hand** — same approach as
-`TerraformNinho/design-system`.
-
-**This repo is public — never commit the project's URL or id.** Look it up
-each time with `DesignSync` → `list_projects` (match by name) rather than
-hardcoding it here.
-
-To update: edit files under `design-system/`, then re-run the sync
-(`DesignSync` → `list_projects` to find this project → `finalize_plan` with
-the changed paths → `write_files`). Each preview file's first line is an
-`<!-- @dsCard group="…" -->` marker that builds the Design System pane's
-card index — keep it as line 1.
-
-For one-off full-screen mockups (not token-level, not kept in sync
-automatically), use the `/design` skill instead — it publishes a separate,
-disposable Claude Artifact rather than updating this project.
+component CSS 1:1. When a token changes, update `design-system/styles.css` in
+the same change; when `_ui.scss` changes, update
+`components/ui-primitives.html`. Captured screens are recaptured from the
+running app with neutral sample data, never hand-edited. **This repo is
+public: never commit the claude.ai/design project's URL or id.** Captures and
+publishing are the `design-system-update` skill.
 
 ## File naming
 

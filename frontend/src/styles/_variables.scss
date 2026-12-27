@@ -4,6 +4,9 @@
   --color-green: #00b894;
   --color-amber: #e17055;
   --color-red: #d63031;
+  // Highlighter used for the student's marks on question text (mock exam and its results). Same in every theme: dark text on yellow stays readable.
+  --mark-bg: #fde68a;
+  --mark-fg: #1a1a1a;
 
   --space-xs: 4px;
   --space-sm: 8px;

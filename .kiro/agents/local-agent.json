@@ -28,7 +28,9 @@
     }
   },
   "resources": [
-    "file://.kiro/steering/**/*.md"
+    "file://.kiro/steering/**/*.md",
+    "skill://.claude/skills/*/SKILL.md",
+    "skill://~/.kiro/skills/*/SKILL.md"
   ],
   "hooks": {
     "agentSpawn": [
@@ -36,7 +38,9 @@
         "command": "echo \"$(terraform version 2>/dev/null | head -1) · node $(node -v 2>/dev/null)\"",
         "timeout_ms": 15000
       },
-      { "command": "test -d .kiro/steering && echo 'steering: workspace rules loaded' || echo 'WARNING: .kiro/steering not found from this directory. Restart Kiro from the repository root, or the project rules are NOT in context.'" }
+      {
+        "command": "test -d .kiro/steering && echo 'steering: workspace rules loaded' || echo 'WARNING: .kiro/steering not found from this directory. Restart Kiro from the repository root, or the project rules are NOT in context.'"
+      }
     ]
   }
 }

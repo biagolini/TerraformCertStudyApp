@@ -104,4 +104,13 @@ describe('formatQuestionForCopy', () => {
     expect(text).toContain('Correct options: A, B');
     expect(text).toContain('The student chose options A, B');
   });
+
+  it('ends with the student note when there is one, revealed or not', () => {
+    const withNote = { ...question, studentNote: '  Confused gateway and endpoint.  ' };
+    const hidden = formatQuestionForCopy(withNote, { reveal: false, labels: { ...labels, studentNoteHeading: 'Student note' } });
+    expect(hidden.endsWith('# Student note\n\nConfused gateway and endpoint.\n')).toBe(true);
+    const shown = formatQuestionForCopy(withNote, { reveal: true, labels: { ...labels, studentNoteHeading: 'Student note' } });
+    expect(shown.endsWith('# Student note\n\nConfused gateway and endpoint.\n')).toBe(true);
+    expect(formatQuestionForCopy({ ...question, studentNote: '  ' }, { reveal: true, labels })).not.toContain('Student note');
+  });
 });

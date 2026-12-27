@@ -13,6 +13,12 @@ import { PacksService } from '../../core/services/packs.service';
 import { ProviderCategory } from '../../core/models/pack.model';
 import { noteInPack, resolveScope, scopeForPack } from '../../core/utils/note-scope.util';
 import { NoteScopeBadgesComponent } from './note-scope-badges.component';
+import { exportNotesZip } from './note-export';
+import { ImageAssetService } from '../../core/services/image-asset.service';
+import { ExportService } from '../../core/services/export.service';
+
+/** Note bodies loaded in parallel by "Export all". */
+const EXPORT_BATCH = 4;
 
 /** What the All notes page is narrowed to. */
 type GlobalFilter = { kind: 'none' } | { kind: 'missing' } | { kind: 'provider'; provider: ProviderCategory } | { kind: 'pack'; packId: string };
@@ -51,10 +57,29 @@ type GlobalFilter = { kind: 'none' } | { kind: 'missing' } | { kind: 'provider';
             @if (!global()) {
               <a class="ui-btn" routerLink="/notes"><app-icon name="layers" /> {{ i18n.t('notes.allLink') }}</a>
             }
+            @if (filtered().length > 0) {
+              <button
+                type="button"
+                class="ui-btn"
+                [disabled]="exporting() !== null"
+                (click)="exportAll()"
+                [title]="i18n.t('notes.exportAllHint', { n: filtered().length })"
+              >
+                <app-icon name="download" />
+                @if (exporting(); as p) {
+                  {{ i18n.t('notes.exportAllProgress', { done: p.done, total: p.total }) }}
+                } @else {
+                  {{ i18n.t('notes.exportAll', { n: filtered().length }) }}
+                }
+              </button>
+            }
             <button type="button" class="ui-btn ui-btn-primary" [disabled]="creating()" (click)="create()"><app-icon name="plus" /> {{ i18n.t('notes.newNote') }}</button>
           </div>
         </header>
 
+        @if (exportError(); as e) {
+          <p class="export-error" role="alert">{{ i18n.t('notes.exportAllFailed') }} {{ e }}</p>
+        }
         @if (base().length > 0) {
           <div class="tools">
             <div class="search-row">
@@ -196,6 +221,11 @@ type GlobalFilter = { kind: 'none' } | { kind: 'missing' } | { kind: 'provider';
         align-items: center;
         gap: var(--space-sm);
       }
+      .export-error {
+        margin: 0;
+        color: var(--color-red);
+        font-size: var(--font-size-sm);
+      }
       .search-row .ui-search {
         flex: 1 1 240px;
       }
@@ -306,6 +336,12 @@ export class NotesPageComponent {
   readonly view = this.settings.noteListView;
 
   protected readonly packs = inject(PacksService);
+  private readonly images = inject(ImageAssetService);
+  private readonly exporter = inject(ExportService);
+
+  /** Progress of "Export all" (bodies loaded so far), null when idle. */
+  readonly exporting = signal<{ done: number; total: number } | null>(null);
+  readonly exportError = signal<string | null>(null);
 
   /** Set on /exam/:packId/notes, absent on /notes (the All notes page). */
   readonly packId = input<string | null>(null);
@@ -344,6 +380,42 @@ export class NotesPageComponent {
       .filter((n) => !q || `${n.title} ${n.excerpt} ${n.tags.join(' ')}`.toLowerCase().includes(q));
     return sortNotes(matching, this.settings.noteSort(), this.i18n.lang());
   });
+
+  /** Downloads the notes listed right now (every note, unless a search, tag or
+   * filter narrows the list) as one .zip of Markdown files with a shared img/
+   * folder; see exportNotesZip. Bodies live in S3, so each one is loaded first,
+   * a few at a time. Any failure stops the export instead of leaving a note
+   * empty in the file. */
+  async exportAll(): Promise<void> {
+    const list = this.filtered();
+    if (list.length === 0 || this.exporting()) return;
+    this.exportError.set(null);
+    this.exporting.set({ done: 0, total: list.length });
+    try {
+      const bodies = new Array<string>(list.length);
+      let done = 0;
+      for (let i = 0; i < list.length; i += EXPORT_BATCH) {
+        await Promise.all(
+          list.slice(i, i + EXPORT_BATCH).map(async (note, j) => {
+            bodies[i + j] = await this.notes.loadBody(note.id);
+            this.exporting.set({ done: ++done, total: list.length });
+          }),
+        );
+      }
+      const pack = this.contextPack();
+      const zipName = pack ? `${pack.code || pack.name} ${this.i18n.t('notes.title')}` : this.i18n.t('notes.allTitle');
+      const file = await exportNotesZip(
+        list.map((n, i) => ({ title: n.title || this.i18n.t('notes.untitled'), markdown: bodies[i] })),
+        (ref) => this.images.download(ref),
+        zipName,
+      );
+      this.exporter.downloadBlob(file.blob, file.filename);
+    } catch (err) {
+      this.exportError.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.exporting.set(null);
+    }
+  }
 
   listLink(): string[] {
     const packId = this.packId();

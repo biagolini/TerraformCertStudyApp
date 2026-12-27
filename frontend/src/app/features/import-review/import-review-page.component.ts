@@ -215,9 +215,9 @@ import { I18nService } from '../../core/i18n/i18n.service';
       // max-width/centering lives on .runner itself, unconditionally —
       // mirrors quiz-runner.component.ts's own .runner rule exactly,
       // rather than gating it behind a min-width media query on :host.
-      .runner { display: flex; flex-direction: column; gap: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: var(--space-lg); max-width: 960px; margin: 0 auto; }
+      .runner { display: flex; flex-direction: column; gap: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); padding: var(--space-lg); }
       .runner-header { display: flex; align-items: center; gap: var(--space-md); }
-      .running-banner { max-width: 960px; margin: 0 auto var(--space-md); padding: var(--space-md); border: 1px solid var(--bg-border); border-radius: var(--radius-md); background: var(--bg-surface); }
+      .running-banner { margin: 0 0 var(--space-md); padding: var(--space-md); border: 1px solid var(--bg-border); border-radius: var(--radius-md); background: var(--bg-surface); }
       .review-progress { flex: 1; }
       .progress-text { font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
 

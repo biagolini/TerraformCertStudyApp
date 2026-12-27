@@ -13,7 +13,7 @@ TerraformCertStudyApp/
 │   └── environments/production/ # The single environment: config.tf, main.tf, backend.hcl, terraform.tfvars
 ├── frontend/                    # Angular 21 SPA (src/app/{core,features,shared}); design tokens in src/styles/_variables.scss
 ├── docs/                        # Project documentation (source of truth for design detail)
-├── design-system/               # HTML mirror of tokens, components and screens (see design-system.md)
+├── design-system/               # HTML mirror of tokens, components and screens (see the design-system-update skill)
 └── .kiro/                       # Agent config, steering (rules), MCP settings
 ```
 

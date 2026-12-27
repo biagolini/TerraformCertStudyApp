@@ -1,3 +1,4 @@
+import { nextSelection, SelectionResult, SelectionRules } from '../utils/answer-selection.util';
 import { filterByKeywords, KeywordFilter } from '../utils/search.util';
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { DisregardReason, Question, isAnnulled, isDisregarded, correctLetters as questionCorrectLetters } from '../models/question.model';
@@ -456,23 +457,21 @@ export class QuizService {
     this.phaseState.set(selected.length > 0 ? 'running' : 'setup');
   }
 
-  toggleOption(letter: string): void {
+  /** Applies a click on an alternative (see nextSelection for the rules).
+   * Returns why the click was refused, or null when it changed the selection. */
+  toggleOption(letter: string, rules: SelectionRules = { lockSingle: false, limitMulti: false }): SelectionResult['blocked'] {
     const q = this.currentQuestion();
-    if (!q) return;
+    if (!q) return null;
     const existing = this.currentAnswer();
-    if (existing.checked) return;
+    if (existing.checked) return null;
 
-    let selected: string[];
-    if (this.isMultiSelect()) {
-      const set = new Set(existing.selected);
-      if (set.has(letter)) set.delete(letter);
-      else set.add(letter);
-      selected = [...set];
-    } else {
-      selected = [letter];
-    }
+    const required = questionCorrectLetters(q).length;
+    const next = nextSelection(existing.selected, letter, required, rules);
+    if (next.blocked) return next.blocked;
+    const selected = next.selected;
     this.setAnswer(q.id, { selected, checked: false, correct: false, score: 0, answeredAt: Date.now() });
     this.syncInProgress();
+    return null;
   }
 
   /** Grades the current question immediately (instant-feedback mode). */

@@ -140,8 +140,6 @@ const NEW_BANK = '__new__';
         background: var(--bg-surface);
         border-radius: var(--radius-lg);
         box-shadow: var(--shadow-sm);
-        max-width: 960px;
-        margin: 0 auto;
       }
       .back-link {
         display: inline-flex;

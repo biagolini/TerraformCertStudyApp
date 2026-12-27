@@ -17,7 +17,6 @@ How to write Terraform in this repo. The service-by-service inventory is in `doc
 
 - `hashicorp/aws` is pinned `~> 6.0` in `required_providers` in `environments/production/config.tf`; the module itself declares no version, so the environment controls it.
 - `backend "s3" {}` is empty in code. Real values are in `backend.hcl` (gitignored), with native S3 locking (`use_lockfile = true`, no DynamoDB lock table).
-- From Terraform 1.15, `terraform validate` evaluates the partial `backend "s3" {}` block and fails on a missing `bucket`/`key`, even with `-backend=false`. To validate offline, add a temporary, gitignored `override.tf` with `terraform { backend "local" {} }` and delete it afterwards.
 
 ## Style
 
@@ -36,13 +35,6 @@ How to write Terraform in this repo. The service-by-service inventory is in `doc
 
 `project_prefix`, `aws_region`, `project_id` are always required. `environment` defaults to `production`. `frontend_deploy_enabled` turns the SPA build-and-sync into part of `terraform apply`. Model ids (`bedrock_model_id`, `bedrock_extraction_model_id`, `review_agent_model_id`) are variables so a model can be swapped without code changes.
 
-## Workflow
+## Running it
 
-```bash
-cd backend/environments/production
-terraform init -backend-config=backend.hcl
-terraform plan -out=tfplan
-terraform apply tfplan
-```
-
-Run plan/validate freely; never run `apply` without asking first. `backend.hcl` and `terraform.tfvars` are gitignored: only the `.example` templates are committed, and real values must not be echoed anywhere (see `workflow.md`).
+Validate, plan, apply and the production checks are the `deploy-and-verify` skill. Run plan/validate freely; never run `apply` without the user asking. `backend.hcl` and `terraform.tfvars` are gitignored: only the `.example` templates are committed, and real values must not be echoed anywhere (see `workflow.md`).

@@ -6,6 +6,9 @@ import { readingThemeClass } from '../../core/models/settings.model';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { IconComponent } from '../../shared/components/icon.component';
 import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.component';
+import { ImageAssetService } from '../../core/services/image-asset.service';
+import { ExportService } from '../../core/services/export.service';
+import { exportNoteMarkdown } from './note-export';
 
 /**
  * Version history of a study note: every save is an S3 object version (the
@@ -67,6 +70,13 @@ import { MarkdownRendererComponent } from '../review-viewer/markdown-renderer.co
         <footer class="ui-modal-foot">
           <span class="ui-faint hint">{{ i18n.t('notes.restoreHint') }}</span>
           <button type="button" class="ui-btn" (click)="closed.emit()">{{ i18n.t('common.close') }}</button>
+          <button
+            type="button"
+            class="ui-btn"
+            [disabled]="!selected() || content() === null || loadingVersion() || downloading()"
+            [title]="i18n.t('notes.downloadVersionHint')"
+            (click)="download()"
+          ><app-icon name="download" /> {{ downloading() ? i18n.t('notes.exporting') : i18n.t('notes.downloadVersion') }}</button>
           <button
             type="button"
             class="ui-btn ui-btn-primary"
@@ -161,6 +171,8 @@ export class NoteHistoryComponent implements OnInit {
   protected readonly i18n = inject(I18nService);
 
   readonly noteId = input.required<string>();
+  /** Note title, used to name a downloaded version. */
+  readonly title = input('');
   /** Emits the chosen version's Markdown; the editor saves it as the new body. */
   readonly restore = output<string>();
   readonly closed = output<void>();
@@ -174,6 +186,9 @@ export class NoteHistoryComponent implements OnInit {
   protected readonly selected = signal<NoteVersion | null>(null);
   protected readonly content = signal<string | null>(null);
   protected readonly error = signal<string | null>(null);
+  protected readonly downloading = signal(false);
+  private readonly images = inject(ImageAssetService);
+  private readonly exporter = inject(ExportService);
 
   async ngOnInit(): Promise<void> {
     try {
@@ -197,6 +212,30 @@ export class NoteHistoryComponent implements OnInit {
       this.error.set(err instanceof Error ? err.message : String(err));
     } finally {
       this.loadingVersion.set(false);
+    }
+  }
+
+  /** Downloads the selected version without restoring it, the same way the
+   * note's Markdown export does (a .md, or a .zip with an img/ folder when it
+   * has images). The file name carries the version's save time, so several
+   * versions can sit side by side. */
+  protected async download(): Promise<void> {
+    const version = this.selected();
+    const markdown = this.content();
+    if (!version || markdown === null) return;
+    this.downloading.set(true);
+    this.error.set(null);
+    try {
+      const d = new Date(version.savedAt);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
+      const title = `${this.title() || this.i18n.t('notes.untitled')} ${stamp}`;
+      const file = await exportNoteMarkdown(title, markdown, (ref) => this.images.download(ref));
+      this.exporter.downloadBlob(file.blob, file.filename);
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.downloading.set(false);
     }
   }
 

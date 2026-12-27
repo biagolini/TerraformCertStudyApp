@@ -60,7 +60,7 @@ import { attemptBankLabel } from '../../core/utils/attempt-bank-label.util';
   styles: [
     `
       :host { display: block; }
-      .history-card { display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); max-width: 680px; margin: 0 auto; }
+      .history-card { display: flex; flex-direction: column; gap: var(--space-md); padding: var(--space-lg); background: var(--bg-surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
       .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-md); }
       .card-header h2 { font-size: var(--font-size-xl); margin-bottom: var(--space-xs); }
       .subtitle { color: var(--text-muted); font-size: var(--font-size-sm); }

@@ -1,3 +1,4 @@
+import { MissingImage, missingLocalImages, resolveMissingImages, restoreStoredImagePaths, storedImageRefs } from './note-export';
 import { IconComponent } from '../../shared/components/icon.component';
 import {
   ChangeDetectionStrategy,
@@ -114,6 +115,29 @@ function scopeKey(scope: NoteScope): string {
             <button type="button" class="ui-btn ui-btn-sm" (click)="confirmLeave.set(false)">{{ i18n.t('notes.keepEditing') }}</button>
             <button type="button" class="ui-btn ui-btn-sm ui-btn-danger" (click)="discardAndLeave()">{{ i18n.t('notes.discardChanges') }}</button>
             <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" (click)="saveAndLeave()">{{ i18n.t('common.save') }}</button>
+          </div>
+        }
+
+        @if (missingImages(); as mi) {
+          <div class="confirm missing-images" role="alert">
+            <span>{{ i18n.t('notes.missingImagesIntro', { file: mi.fileName, n: mi.items.length }) }}</span>
+            <ul>
+              @for (item of mi.items; track item.link; let i = $index) {
+                <li>
+                  <code>{{ item.file }}</code>
+                  @if (item.alt) { <span class="ui-faint">· {{ item.alt }}</span> }
+                  <button type="button" class="ui-btn ui-btn-sm" [disabled]="missingBusy()" (click)="pick.click()">
+                    <app-icon name="image" /> {{ item.attached ? item.attached.name : i18n.t('notes.missingImageAdd') }}
+                  </button>
+                  <input #pick type="file" accept=".png,.jpg,.jpeg,.gif,.webp" hidden (change)="attachMissing(i, $event)" />
+                </li>
+              }
+            </ul>
+            <span class="ui-faint">{{ i18n.t('notes.missingImagesHint') }}</span>
+            <button type="button" class="ui-btn ui-btn-sm" [disabled]="missingBusy()" (click)="missingImages.set(null)">{{ i18n.t('common.cancel') }}</button>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" [disabled]="missingBusy()" (click)="continueWithMissing()">
+              {{ missingBusy() ? i18n.t('imageUpload.uploading') : i18n.t('notes.missingImagesContinue') }}
+            </button>
           </div>
         }
 
@@ -311,7 +335,7 @@ function scopeKey(scope: NoteScope): string {
     </div>
 
     @if (historyOpen()) {
-      <app-note-history [noteId]="note().id" (restore)="restoreVersion($event)" (closed)="historyOpen.set(false)" />
+      <app-note-history [noteId]="note().id" [title]="title()" (restore)="restoreVersion($event)" (closed)="historyOpen.set(false)" />
     }
   `,
   styles: [
@@ -325,8 +349,6 @@ function scopeKey(scope: NoteScope): string {
         display: grid;
         grid-template-columns: 1fr;
         gap: var(--space-lg);
-        max-width: 1280px;
-        margin: 0 auto;
       }
       @media (min-width: 1024px) {
         .editor-shell.with-copilot {
@@ -401,6 +423,20 @@ function scopeKey(scope: NoteScope): string {
         margin: 0;
         font-size: var(--font-size-sm);
         color: var(--text-muted);
+      }
+      .missing-images ul {
+        flex-basis: 100%;
+        margin: 0;
+        padding-left: var(--space-lg);
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-xs);
+      }
+      .missing-images li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-sm);
       }
       .confirm {
         display: flex;
@@ -911,12 +947,65 @@ export class NoteEditorComponent implements OnInit, OnDestroy {
       this.error.set(this.i18n.t('notes.uploadWrongType'));
       return;
     }
-    const body = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-    if (this.dirty()) {
-      this.pendingUpload.set({ fileName: file.name, body });
+    const raw = (await file.text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    // A file exported from here links its images as img/<file>; point them
+    // back at the images this note already stores, so they keep showing.
+    const body = restoreStoredImagePaths(raw, storedImageRefs(this.body()));
+    // img/ links left over point at images this note does not have: ask for
+    // each one before saving (attach it, or leave a placeholder in its place).
+    const missing = missingLocalImages(body);
+    if (missing.length > 0) {
+      this.missingImages.set({ fileName: file.name, body, items: missing.map((m) => ({ ...m, attached: null })) });
       return;
     }
-    await this.saveUpload(body, file.name);
+    await this.proceedUpload(body, file.name);
+  }
+
+  /** Images an uploaded .md refers to (img/...) that the note does not store. */
+  readonly missingImages = signal<{ fileName: string; body: string; items: (MissingImage & { attached: File | null })[] } | null>(null);
+  readonly missingBusy = signal(false);
+
+  attachMissing(index: number, event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = '';
+    const current = this.missingImages();
+    if (!current || !file) return;
+    this.missingImages.set({ ...current, items: current.items.map((it, i) => (i === index ? { ...it, attached: file } : it)) });
+  }
+
+  /** Uploads the images the student attached and replaces every other missing
+   * one with a visible placeholder (file name and its description), so the
+   * saved note never holds a link that cannot load. */
+  async continueWithMissing(): Promise<void> {
+    const current = this.missingImages();
+    if (!current) return;
+    this.missingBusy.set(true);
+    this.error.set(null);
+    try {
+      const uploaded = new Map<string, string>();
+      for (const item of current.items) {
+        if (item.attached) uploaded.set(item.link, await this.notes.uploadImage(this.note().id, item.attached));
+      }
+      const body = resolveMissingImages(current.body, uploaded, (img) =>
+        '\n\n> ' + this.i18n.t('notes.missingImagePlaceholder', { file: img.file }) +
+        (img.alt ? '\n> ' + this.i18n.t('notes.missingImageDescription', { alt: img.alt }) : '') + '\n\n',
+      );
+      this.missingImages.set(null);
+      await this.proceedUpload(body, current.fileName);
+    } catch (err) {
+      this.error.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.missingBusy.set(false);
+    }
+  }
+
+  private async proceedUpload(body: string, fileName: string): Promise<void> {
+    if (this.dirty()) {
+      this.pendingUpload.set({ fileName, body });
+      return;
+    }
+    await this.saveUpload(body, fileName);
   }
 
   async saveUpload(body: string, fileName: string): Promise<void> {

@@ -50,6 +50,75 @@ export function withLocalImagePaths(markdown: string, names: Map<string, string>
   });
 }
 
+/** Name of an image without the upload prefix and without a "-2"-style suffix
+ * an export adds to keep names unique, lowercased: what is left to recognize
+ * it by when the export numbered it differently. */
+function looseImageName(name: string): string {
+  const base = name.replace(/^[0-9a-f]{8}-/, '').toLowerCase();
+  return base.replace(/-\d+(\.[^.]+)$/, '$1');
+}
+
+/** Undoes what a Markdown export did to image links, for a .md uploaded back
+ * over a note: each `![alt](img/<file>)` points again at the image the note
+ * already has stored (`storedRefs`, taken from its current body). The exact
+ * export name is tried first, then the name without the export's numbering.
+ * A link with no match is left as it is (the image was not in the note). */
+export function restoreStoredImagePaths(markdown: string, storedRefs: string[]): string {
+  if (storedRefs.length === 0) return markdown;
+  const exact = new Map([...imageFileNames(storedRefs)].map(([ref, name]) => [name.toLowerCase(), ref]));
+  const loose = new Map<string, string>();
+  for (const ref of storedRefs) {
+    const key = looseImageName(ref.split('/').pop() || '');
+    if (!loose.has(key)) loose.set(key, ref);
+  }
+  return markdown.replace(IMAGE_RE, (whole, alt: string, link: string) => {
+    const m = /^(?:\.\/)?img\/(.+)$/i.exec(link);
+    if (!m) return whole;
+    const file = decodeURIComponent(m[1]).toLowerCase();
+    const ref = exact.get(file) ?? loose.get(looseImageName(file));
+    return ref ? `![${alt}](${ref})` : whole;
+  });
+}
+
+const LOCAL_IMAGE_RE = /^(?:\.\/)?img\/(.+)$/i;
+
+export interface MissingImage {
+  /** The link as written in the uploaded file (`img/diagram.png`). */
+  link: string;
+  /** File name shown to the student. */
+  file: string;
+  /** The image's alt text, the description the author gave it. */
+  alt: string;
+}
+
+/** `img/...` links still left after restoreStoredImagePaths: images the
+ * uploaded file refers to that this note does not store. One entry per link. */
+export function missingLocalImages(markdown: string): MissingImage[] {
+  const seen = new Map<string, MissingImage>();
+  for (const match of markdown.matchAll(IMAGE_RE)) {
+    const m = LOCAL_IMAGE_RE.exec(match[2]);
+    if (m && !seen.has(match[2])) seen.set(match[2], { link: match[2], file: decodeURIComponent(m[1]), alt: match[1] });
+  }
+  return [...seen.values()];
+}
+
+/** Settles each missing image: a link with an uploaded replacement points at
+ * the stored ref; any other one becomes the placeholder text, so the note
+ * never keeps a link that cannot load. */
+export function resolveMissingImages(
+  markdown: string,
+  uploaded: ReadonlyMap<string, string>,
+  placeholder: (image: MissingImage) => string,
+): string {
+  const missing = new Map(missingLocalImages(markdown).map((m) => [m.link, m]));
+  return markdown.replace(IMAGE_RE, (whole, alt: string, link: string) => {
+    const image = missing.get(link);
+    if (!image) return whole;
+    const ref = uploaded.get(link);
+    return ref ? `![${alt}](${ref})` : placeholder(image);
+  });
+}
+
 function baseName(title: string): string {
   return slugify(title) || 'note';
 }
@@ -72,6 +141,42 @@ export async function exportNoteMarkdown(title: string, markdown: string, fetchI
   });
   zip.file(`${name}.md`, withLocalImagePaths(markdown, names));
   return { blob: await zip.generateAsync({ type: 'blob' }), filename: `${name}.zip` };
+}
+
+export interface NoteForExport {
+  title: string;
+  markdown: string;
+}
+
+/** Several notes in one .zip, the same Markdown layout as a single export:
+ * one `.md` per note at the root and a shared `img/` folder. File names are
+ * the slugified titles, numbered when two notes share one; image names are
+ * unique across every note (an image used by two notes is stored once). An
+ * image that cannot be downloaded keeps its original reference. */
+export async function exportNotesZip(
+  notes: readonly NoteForExport[],
+  fetchImage: ImageFetcher,
+  zipName = 'notes',
+): Promise<ExportedFile> {
+  const zip = new JSZip();
+  const refs = [...new Set(notes.flatMap((n) => storedImageRefs(n.markdown)))];
+  const names = imageFileNames(refs);
+  if (refs.length > 0) {
+    const images = zip.folder('img')!;
+    const results = await Promise.allSettled(refs.map(async (ref) => images.file(names.get(ref)!, await fetchImage(ref))));
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') names.delete(refs[i]);
+    });
+  }
+  const used = new Set<string>();
+  for (const note of notes) {
+    const stem = baseName(note.title);
+    let file = `${stem}.md`;
+    for (let n = 2; used.has(file); n++) file = `${stem}-${n}.md`;
+    used.add(file);
+    zip.file(file, withLocalImagePaths(note.markdown, names));
+  }
+  return { blob: await zip.generateAsync({ type: 'blob' }), filename: `${baseName(zipName)}.zip` };
 }
 
 interface LoadedImage {
