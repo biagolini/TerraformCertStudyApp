@@ -30,9 +30,9 @@ resource "null_resource" "frontend_deploy" {
       AWS_REGION           = var.aws_region
       AWS_PROFILE          = var.aws_profile
       API_URL              = aws_api_gateway_stage.main.invoke_url
-      COGNITO_USER_POOL_ID = aws_cognito_user_pool.main.id
-      COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
-      COGNITO_DOMAIN       = "${aws_cognito_user_pool_domain.main.domain}.auth.${var.aws_region}.amazoncognito.com"
+      COGNITO_USER_POOL_ID = local.cognito_user_pool_id
+      COGNITO_CLIENT_ID    = local.cognito_client_id
+      COGNITO_DOMAIN       = local.cognito_domain
       FRONTEND_DOMAIN      = var.domain_name
     }
   }

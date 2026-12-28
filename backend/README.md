@@ -1,6 +1,6 @@
 # Studium — Backend (Terraform)
 
-This directory holds the Terraform that provisions the entire Studium stack on AWS: S3, CloudFront, ACM, Route 53, Cognito, API Gateway, Lambda, DynamoDB, Step Functions, Bedrock (plus Bedrock AgentCore), ECR, CloudWatch, and X-Ray. A single `terraform apply` is the whole deploy. It also builds and pushes the review agent container image, provisions the AgentCore Gateway and Runtime through a boto3 bridge, and builds and uploads the Angular frontend.
+This directory holds the Terraform that provisions the entire Studium stack on AWS: S3, CloudFront, ACM, Route 53, API Gateway, Lambda, DynamoDB, Step Functions, Bedrock (plus Bedrock AgentCore), ECR, CloudWatch, and X-Ray. A single `terraform apply` is the whole deploy. It also builds and pushes the review agent container image, provisions the AgentCore Gateway and Runtime through a boto3 bridge, and builds and uploads the Angular frontend.
 
 > **Didactic notice:** This project was developed as a practical example to accompany a blog post. The architecture decisions made here were chosen to meet an educational objective — they illustrate concepts clearly, not necessarily in the most production-ready way. Feel free to draw inspiration from these ideas, but remember to evaluate the limitations and constraints of your own business before adopting any of them. This project is released under the [MIT License](./LICENSE): you are free to copy, modify, and use it as you wish, but it comes with no warranties and the author takes no responsibility for its use in any environment.
 
@@ -11,7 +11,7 @@ This directory holds the Terraform that provisions the entire Studium stack on A
 The deployable Terraform lives in two places:
 
 - `infrastructure/` is the reusable module. It declares every resource, one file per service (`aws_<service>.tf`), plus the Lambda sources, the AgentCore agent, and the helper scripts.
-- `environments/production/` is the only environment. It wires the module to concrete values (region, domain, Cognito seed user) and holds the backend and variable files you edit before deploying.
+- `environments/production/` is the only environment. It wires the module to concrete values (region, domain) and holds the backend and variable files you edit before deploying.
 
 There is no `dev` or `staging` environment in this repo; everything runs from `environments/production/`.
 
@@ -56,8 +56,6 @@ aws_region         = "us-east-1"
 aws_profile        = "your-aws-profile"
 domain_name        = "studium.yourdomain.com"
 hosted_zone_name   = "yourdomain.com"
-cognito_user_email = "user@example.com"
-cognito_user_name  = "Your Name"
 ```
 
 Variable reference (declared in `infrastructure/variables.tf`; the production environment sets `project_prefix = "study"` and enables the frontend deploy):
@@ -68,8 +66,7 @@ Variable reference (declared in `infrastructure/variables.tf`; the production en
 | `aws_profile` | yes | — | AWS CLI profile used by Terraform and by the deploy scripts. Must match `profile` in `backend.hcl`. |
 | `domain_name` | yes | — | Custom domain CloudFront serves (for example `studium.yourdomain.com`). |
 | `hosted_zone_name` | yes | — | Existing Route 53 hosted zone (for example `yourdomain.com`). |
-| `cognito_user_email` | yes | — | Email of the seeded initial Cognito user. |
-| `cognito_user_name` | yes | — | Display name of the seeded user. |
+| `shared_auth_ssm_prefix` | no | `/auth` | SSM prefix where the shared Cognito accounts project publishes the user pool and this app's client id. |
 | `bedrock_model_id` | no | `amazon.nova-lite-v1:0` | Default model for the converse/chat API. |
 | `bedrock_extraction_model_id` | no | `us.amazon.nova-pro-v1:0` | Fallback model for the bulk exam-import extraction pipeline. |
 | `review_agent_model_id` | no | `us.amazon.nova-2-lite-v1:0` | Model the AgentCore review agent uses to write explanations. |
@@ -194,7 +191,7 @@ Two parts of the stack are not plain Terraform resources, which is why the extra
 - **The review agent image.** `aws_agentcore.tf`'s `null_resource.review_agent_image_build` hashes everything under `infrastructure/agent/review_agent/`, and on any change logs in to ECR and runs `docker buildx build --platform linux/arm64 --push`. The image must be `arm64` because the AgentCore Runtime contract requires it (see the agent `Dockerfile`).
 - **The AgentCore Gateway and Runtime.** The AWS provider has no mature native resource for these yet, so `data.external.gateway` and `data.external.runtime` call `scripts/agentcore_deploy.py` (boto3, create-or-update, idempotent). Terraform still owns everything around them: the IAM roles, the ECR repo, the docs Lambda target, and the CloudWatch log delivery wiring.
 
-Everything else (S3, CloudFront, ACM, Route 53, Cognito, API Gateway, Lambda, DynamoDB, Step Functions, IAM, X-Ray) is ordinary native Terraform.
+Everything else (S3, CloudFront, ACM, Route 53, API Gateway, Lambda, DynamoDB, Step Functions, IAM, X-Ray) is ordinary native Terraform.
 
 ## Related docs
 
@@ -211,3 +208,12 @@ This project is part of a series of didactic content published on my blog. If yo
 
 - **English:** [https://medium.com/@biagolini](https://medium.com/@biagolini)
 - **Portuguese:** [https://builder.aws.com/community/@cbiagolini](https://builder.aws.com/community/@cbiagolini)
+
+## Authentication (shared user pool)
+
+Studium owns no user pool. It uses the pool of the shared Cognito accounts project ([TerraformSharedCognitoAccounts](https://github.com/biagolini/TerraformSharedCognitoAccounts)), read from SSM. Users are created and given access to Studium (group `app-studium`, or `admins`) in that project's console; a sign in without access is refused by Cognito itself (`ACCESS_DENIED`, shown as "no access to Studium").
+
+API Gateway's `COGNITO_USER_POOLS` authorizer accepts an id token of any client of the pool, so the HTTP Lambdas (`data`, `converse`, `review`) also require `aud` to be Studium's client id (`COGNITO_CLIENT_ID`); a token of another app gets 401.
+
+Migration (2026-12-28): the data was re-keyed from each user's old `sub` to the shared pool's `sub` (DynamoDB items in every table, and the assets bucket's `notes/`, `images/`, `sources/` prefixes, note versions replayed oldest first). On-demand DynamoDB backups `*-pre-auth-migration-20261228` were taken first. The old pool is no longer managed by Terraform (`removed` blocks with `destroy = false` in `environments/production/main.tf`) and is deleted by hand once no longer needed.
+

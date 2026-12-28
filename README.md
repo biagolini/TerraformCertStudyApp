@@ -23,7 +23,7 @@ The app is organized around the certification: **Certification → Question bank
 - **Offline-first** — installable web app (service worker); data, mock exams and notes stay on the device and work with no connection, including in airplane mode on an iPhone home-screen app; changes made offline sync automatically when the connection returns (see [docs/data-loading.md](docs/data-loading.md))
 - **Streaming** — responses arrive token-by-token via NDJSON
 - **Multilingual** — English, Portuguese, Spanish and Italian
-- **Auth** — Cognito email/password login (no API keys needed)
+- **Auth** — Cognito email/password login against a user pool shared with the owner's other apps (one account and password for all of them; this app has its own app client and access group), no API keys needed
 
 ## Adding Questions
 
@@ -59,7 +59,6 @@ graph LR
 │   │   ├── aws_*.tf          # Resources by service
 │   │   ├── lambda/converse/  # Lambda source (Flask + Bedrock)
 │   │   ├── scripts/          # deploy_frontend.sh
-│   │   └── templates/        # Cognito email templates
 │   └── environments/
 │       └── production/       # Env config (tfvars, backend.hcl)
 ├── frontend/                 # Angular 21 SPA
@@ -89,6 +88,8 @@ A single `terraform apply` deploys the whole stack, but that one command orchest
 | **Node.js** (LTS) and **npm** | The frontend build runs inside the apply (`scripts/deploy_frontend.sh` runs `npm install` then `ng build`), so Node must be installed on the deploy machine, not only for local dev. | `node -v` and `npm -v` |
 
 AWS account prerequisites, which Terraform does not create for you:
+
+- **The shared Cognito user pool**, deployed by the shared Cognito accounts project ([TerraformSharedCognitoAccounts](https://github.com/biagolini/TerraformSharedCognitoAccounts)). Studium reads the pool and its own app client from SSM Parameter Store (`/auth/user-pool-id`, `/auth/user-pool-arn`, `/auth/clients/studium/id`, `/auth/hosted-domain`; prefix configurable with `shared_auth_ssm_prefix`). Accounts, passwords and access to Studium (group `app-studium`, or `admins`) are managed in that project's console.
 
 - **A Route 53 public hosted zone** for your domain must already exist. Set its name in `hosted_zone_name`. Terraform adds the ACM DNS-validation records and the CloudFront alias record into this zone, but it does not create the zone or register the domain.
 - **Bedrock model access** must be enabled in your account and region for the models you use. The defaults are Amazon Nova (`amazon.nova-lite-v1:0`, `us.amazon.nova-pro-v1:0`, `us.amazon.nova-2-lite-v1:0`). Enable them under Bedrock → Model access in the console before deploying.

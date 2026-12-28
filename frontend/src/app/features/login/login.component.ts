@@ -101,7 +101,7 @@ export class LoginComponent {
         setTimeout(() => this.router.navigate(['/']), 100);
       }
     } catch (e: any) {
-      this.error.set(e);
+      this.error.set(this.describeError(e));
     } finally {
       this.loading.set(false);
     }
@@ -118,9 +118,16 @@ export class LoginComponent {
       await this.auth.completeNewPassword(this.newPassword);
       this.router.navigate(['/']);
     } catch (e: any) {
-      this.error.set(e);
+      this.error.set(this.describeError(e));
     } finally {
       this.loading.set(false);
     }
+  }
+
+  /** The shared user pool refuses a sign in to an app the account has no
+   * access to (Pre token generation trigger, message ACCESS_DENIED). */
+  private describeError(e: unknown): string {
+    const text = e instanceof Error ? e.message : String(e ?? '');
+    return text.includes('ACCESS_DENIED') ? this.i18n.t('login.noAccess') : text;
   }
 }

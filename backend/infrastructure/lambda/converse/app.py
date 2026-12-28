@@ -45,6 +45,12 @@ def _user_pk():
         if padding != 4:
             payload += "=" * padding
         decoded = json.loads(base64.b64decode(payload))
+        # The user pool is shared with other applications, and API Gateway's
+        # COGNITO_USER_POOLS authorizer accepts a token of ANY client of that
+        # pool. Only id tokens issued to Studium's own app client are taken.
+        expected = os.environ.get("COGNITO_CLIENT_ID")
+        if expected and decoded.get("aud") != expected:
+            return None
         sub = decoded.get("sub")
         return f"USER#{sub}" if sub else None
     except Exception:

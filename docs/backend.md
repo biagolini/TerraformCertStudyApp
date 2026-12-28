@@ -15,7 +15,7 @@ backend/
 │   ├── aws_lambda_import_finalize.tf    # Import pipeline: result-aggregation Lambda
 │   ├── aws_sfn_import.tf        # Step Functions state machine (Preprocess -> Map -> Finalize)
 │   ├── aws_iam.tf               # IAM roles and policies
-│   ├── aws_cognito.tf           # User Pool + client
+│   ├── aws_cognito_shared.tf    # Shared user pool + this app's client, read from SSM
 │   ├── aws_dynamodb.tf          # Two tables: general/config + questions
 │   ├── aws_s3.tf                # Frontend bucket
 │   ├── aws_s3_assets.tf         # Private bucket: uploaded exams + question images
@@ -36,7 +36,6 @@ backend/
 │   ├── scripts/
 │   │   └── deploy_frontend.sh   # S3 sync script
 │   └── templates/
-│       ├── cognito-*/           # Cognito email templates
 │       └── step-functions/      # Import workflow ASL definition
 └── environments/
     └── production/              # Production config

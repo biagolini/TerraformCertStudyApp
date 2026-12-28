@@ -60,6 +60,7 @@ resource "aws_lambda_function" "data" {
 
   environment {
     variables = {
+      COGNITO_CLIENT_ID                = local.cognito_client_id
       AWS_LAMBDA_EXEC_WRAPPER          = "/opt/bootstrap"
       AWS_LWA_INVOKE_MODE              = "buffered"
       PORT                             = "8000"
@@ -210,8 +211,8 @@ resource "aws_iam_role_policy" "lambda_data_s3_assets" {
         # lifecycle rule, not when the user actually deletes the job.
         # The bucket is versioned, so _delete_s3_prefix removes every version
         # (DeleteObjectVersion) rather than leaving the data behind a marker.
-        Effect   = "Allow"
-        Action   = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+        Effect = "Allow"
+        Action = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
         Resource = [
           "${aws_s3_bucket.assets.arn}/uploads/*",
           "${aws_s3_bucket.assets.arn}/scratch/*",
@@ -306,7 +307,7 @@ resource "aws_iam_role_policy" "lambda_data_read_import_explain_logs" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
+      Effect = "Allow"
       Action = "logs:FilterLogEvents"
       # The import-explain Lambda's own lines and the review agent's lines
       # (same callId) for the review screen's "Show logs".

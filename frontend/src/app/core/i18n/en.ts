@@ -112,6 +112,7 @@ export const EN: Record<string, string> = {
   'login.settingPassword': 'Setting...',
   'login.setPassword': 'Set Password',
   'login.passwordsDoNotMatch': 'Passwords do not match',
+  'login.noAccess': 'This account does not have access to Studium. Ask an administrator.',
 
   // Settings
   'settings.title': 'Settings',

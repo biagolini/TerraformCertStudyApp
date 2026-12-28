@@ -54,8 +54,8 @@ graph TB
 | Component | Service | Purpose |
 |-----------|---------|---------|
 | Frontend | S3 + CloudFront | Angular 21 SPA with Cognito SRP auth |
-| Auth | Cognito User Pool | Email/password login, JWT tokens |
-| API | API Gateway (REST) | Routes with Cognito authorizer, streaming support |
+| Auth | Cognito User Pool (shared) | Email/password login, JWT tokens; the pool is shared with the owner's other apps (separate project), Studium has its own app client and access group |
+| API | API Gateway (REST) | Routes with Cognito authorizer (plus an `aud` check in the Lambdas, since the pool is shared), streaming support |
 | Converse | Lambda + Web Adapter | Flask app, Bedrock `converse_stream` via NDJSON |
 | Data | Lambda + Web Adapter | CRUD for certifications, banks, questions, notes, scripts, chats, profile; note bodies in S3; model discovery |
 | Storage | DynamoDB | Single-table design for user data |

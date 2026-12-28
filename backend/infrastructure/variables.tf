@@ -39,16 +39,6 @@ variable "hosted_zone_name" {
   type        = string
 }
 
-variable "cognito_user_email" {
-  description = "Email for the initial Cognito user"
-  type        = string
-}
-
-variable "cognito_user_name" {
-  description = "Display name for the initial Cognito user"
-  type        = string
-}
-
 variable "bedrock_model_id" {
   description = "Bedrock model ID for Amazon Nova (converse API)"
   type        = string
@@ -93,4 +83,10 @@ variable "backup_vault_force_destroy" {
   description = "Let terraform destroy delete the backup vault together with its recovery points. Keep false unless tearing everything down on purpose"
   type        = bool
   default     = false
+}
+
+variable "shared_auth_ssm_prefix" {
+  description = "SSM prefix where the shared Cognito accounts project publishes the user pool and app client ids"
+  type        = string
+  default     = "/auth"
 }

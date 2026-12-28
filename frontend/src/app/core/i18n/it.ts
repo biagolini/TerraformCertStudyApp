@@ -110,6 +110,7 @@ export const IT: Record<string, string> = {
   'login.settingPassword': 'Impostazione...',
   'login.setPassword': 'Imposta password',
   'login.passwordsDoNotMatch': 'Le password non coincidono',
+  'login.noAccess': 'Questo account non ha accesso a Studium. Chiedi a un amministratore.',
 
   // Settings
   'settings.title': 'Impostazioni',

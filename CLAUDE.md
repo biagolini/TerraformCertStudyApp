@@ -57,6 +57,15 @@ why it matters, and what you recommend, then suggest going ahead with the
 improvement. Don't fix unrelated things silently, and don't stay silent
 about them either.
 
+## Authentication
+
+The Cognito user pool is shared with the owner's other apps and owned by the
+shared accounts project (TerraformSharedCognitoAccounts). Studium reads the pool
+and its own app client from SSM (`/auth/...`, `aws_cognito_shared.tf`); accounts
+and access (group `app-studium`) are managed in that project's console. The REST
+authorizer accepts any client of the pool, so the HTTP Lambdas also require the
+id token's `aud` to be Studium's client id. Never add a user pool back here.
+
 ## Offline-first
 
 The student opens the app, finds their data and studies, with or without a

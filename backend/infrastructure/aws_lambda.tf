@@ -56,6 +56,7 @@ resource "aws_lambda_function" "converse" {
 
   environment {
     variables = {
+      COGNITO_CLIENT_ID       = local.cognito_client_id
       AWS_LAMBDA_EXEC_WRAPPER = "/opt/bootstrap"
       AWS_LWA_INVOKE_MODE     = "response_stream"
       PORT                    = "8000"

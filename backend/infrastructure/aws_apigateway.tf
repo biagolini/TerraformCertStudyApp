@@ -18,7 +18,7 @@ resource "aws_api_gateway_authorizer" "cognito" {
   rest_api_id     = aws_api_gateway_rest_api.main.id
   type            = "COGNITO_USER_POOLS"
   identity_source = "method.request.header.Authorization"
-  provider_arns   = [aws_cognito_user_pool.main.arn]
+  provider_arns   = [local.cognito_user_pool_arn]
 }
 
 # --- /converse resource ---
@@ -489,7 +489,10 @@ resource "aws_api_gateway_deployment" "main" {
   rest_api_id = aws_api_gateway_rest_api.main.id
 
   triggers = {
+    # The authorizer is part of the deployed snapshot: changing its pool
+    # without a redeploy leaves the live stage validating against the old one.
     redeployment = sha256(jsonencode([
+      aws_api_gateway_authorizer.cognito.provider_arns,
       aws_api_gateway_integration.converse_post.uri,
       aws_api_gateway_integration.review_post.uri,
       aws_api_gateway_integration.data_get.uri,

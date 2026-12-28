@@ -117,9 +117,9 @@ When adding user-facing text, add the key to all four dictionaries (`core/i18n/e
 
 ## Cognito Authentication
 
-Auth uses `amazon-cognito-identity-js` directly against the User Pool, with no hosted UI in the normal flow. `AuthService` builds a `CognitoUserPool` from `environment.cognito.userPoolId` and `clientId`, and `login(email, password)` runs the SRP flow via `authenticateUser`. A first-login `newPasswordRequired` challenge is surfaced so the UI can call `completeNewPassword`.
+Auth uses `amazon-cognito-identity-js` directly against the User Pool, with no hosted UI in the normal flow. `AuthService` builds a `CognitoUserPool` from `environment.cognito.userPoolId` and `clientId`, and `login(email, password)` runs the SRP flow via `authenticateUser`. A sign in the shared pool refuses for lack of access (`ACCESS_DENIED`) shows "This account does not have access to Studium". A first-login `newPasswordRequired` challenge is surfaced so the UI can call `completeNewPassword`.
 
-`getValidToken()` is the single entry point for a usable JWT. It calls `user.getSession()`, which transparently refreshes the id token with the refresh token when needed. The app client issues 12-hour access/ID tokens and a 30-day refresh token (`aws_cognito.tf`), so a normal study session does not need a refresh round trip. State is exposed as signals: `isAuthenticated`, `ready`, `reauthenticating`, `offline`, `nextRetryAt`, `currentUserEmail`.
+`getValidToken()` is the single entry point for a usable JWT. It calls `user.getSession()`, which transparently refreshes the id token with the refresh token when needed. Studium's app client in the shared user pool issues 12-hour access/ID tokens and a 30-day refresh token (see `aws_cognito_shared.tf`), so a normal study session does not need a refresh round trip. State is exposed as signals: `isAuthenticated`, `ready`, `reauthenticating`, `offline`, `nextRetryAt`, `currentUserEmail`.
 
 Offline handling matters here: a failure to reach Cognito is distinguished from a genuine auth rejection (the library throws a literal `Network error`, or `navigator.onLine` is false). On a network failure the app stays on the current screen, flips `offline`, and retries silently every 30 minutes or immediately on the browser `online` event. Only a genuinely invalid session redirects to `/login`.
 
@@ -129,7 +129,7 @@ Offline handling matters here: a failure to reach Cognito is distinguished from 
 
 `environment.apiUrl` is the API Gateway stage URL. Every authenticated request is a `fetch` carrying the Cognito **id token** as `Authorization: Bearer <idToken>`; there are no API keys in the client.
 
-On the infrastructure side, API Gateway declares a `COGNITO_USER_POOLS` authorizer bound to the pool's ARN, and protected methods set `authorization = "COGNITO_USER_POOLS"` with that authorizer id (CORS preflight methods stay `NONE`). The token is therefore verified by API Gateway before any Lambda runs, which is why the frontend never validates signatures itself: `decodePayload()` is used only to display the logged-in email.
+On the infrastructure side, API Gateway declares a `COGNITO_USER_POOLS` authorizer bound to the shared pool's ARN (the Lambdas additionally require `aud` to be Studium's client id), and protected methods set `authorization = "COGNITO_USER_POOLS"` with that authorizer id (CORS preflight methods stay `NONE`). The token is therefore verified by API Gateway before any Lambda runs, which is why the frontend never validates signatures itself: `decodePayload()` is used only to display the logged-in email.
 
 Endpoints consumed: `/converse` (streaming NDJSON, read incrementally), `/review`, and `/data/*` for CRUD plus imports, presigned upload/download URLs, model discovery, usage, and budget.
 

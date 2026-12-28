@@ -22,16 +22,6 @@ variable "hosted_zone_name" {
   type        = string
 }
 
-variable "cognito_user_email" {
-  description = "Email for initial Cognito user"
-  type        = string
-}
-
-variable "cognito_user_name" {
-  description = "Display name for initial Cognito user"
-  type        = string
-}
-
 locals {
   default_tags = {
     project_id  = "certification-studies"
@@ -50,8 +40,6 @@ module "main" {
   environment             = "production"
   domain_name             = var.domain_name
   hosted_zone_name        = var.hosted_zone_name
-  cognito_user_email      = var.cognito_user_email
-  cognito_user_name       = var.cognito_user_name
   frontend_deploy_enabled = true
 }
 
@@ -89,4 +77,32 @@ output "cognito_user_pool_client_id" {
 
 output "custom_domain_url" {
   value = module.main.custom_domain_url
+}
+
+# The user pool this project used to own, before moving to the shared pool.
+# Forgotten by Terraform, not destroyed: it is deleted by hand only after the
+# migration is verified (see docs/backend.md, "Authentication").
+removed {
+  from = module.main.aws_cognito_user_pool.main
+  lifecycle { destroy = false }
+}
+removed {
+  from = module.main.aws_cognito_user_pool_domain.main
+  lifecycle { destroy = false }
+}
+removed {
+  from = module.main.aws_cognito_user_pool_client.web
+  lifecycle { destroy = false }
+}
+removed {
+  from = module.main.aws_cognito_user.initial
+  lifecycle { destroy = false }
+}
+removed {
+  from = module.main.random_string.cognito_domain_suffix
+  lifecycle { destroy = false }
+}
+removed {
+  from = module.main.random_password.initial_user_temp
+  lifecycle { destroy = false }
 }
