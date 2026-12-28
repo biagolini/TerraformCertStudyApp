@@ -26,12 +26,14 @@ How to write Angular code in `frontend/`. Routing, services and deploy detail ar
 - "Interface language" (the app's own chrome) and "Output language" (AI-generated text only) are separate settings.
 - Backend/SDK error strings (Cognito errors, exceptions surfaced verbatim from `/data`) are intentionally not translated.
 
-## Data Sync (`StorageService`)
+## Data Sync (`StorageService`): offline-first
 
-- Saves diff the incoming array against the previous in-memory snapshot (`diffAndSync`) and debounce (500 ms) one `PUT /data/<kind>/<id>` per changed item. Do not go back to whole-dataset writes: bulk `PUT /data` (`pushAll`) exists only for the one-time localStorage-to-cloud migration on first login.
-- `flushPendingSync()` fires pending per-item writes immediately; call it before anything that pulls remote data (and before a reorder-triggered save), so a pull never discards an unsaved edit.
-- Concurrent edits to the same item are still last-write-wins (no versioning or optimistic concurrency yet). A `visibilitychange` listener re-pulls `/data` when the tab regains focus, throttled to once per 20 seconds.
-- `GET /data` answers with a presigned URL to a gzip snapshot in S3, not the data itself (a buffered Lambda response is capped at 6 MB). A refresh sends `?since=<etag>` and skips the download on `{unchanged: true}`, but only while the local signals still hold what the last pull applied; after any local change it pulls in full, so a refused edit is still replaced by the server copy.
+- The device copy (IndexedDB, `local-db.ts`) is the source of reads and writes; the API is where it syncs. Boot reads the stored session and the stored dataset with no network call; never put a remote call on the boot path or in a route guard.
+- Every write goes through `StorageService` into a durable outbox (`enqueue`), one entry per item, pushed oldest first. Never call `fetch` for a data write from a feature or service; add a `StorageService` method that enqueues it. Writes must stay full-object PUTs or DELETEs by id, so a resend is idempotent.
+- A sync pushes the whole outbox before pulling `GET /data`, and reports `idle` only after the pull is applied and stored. `flushPendingSync()` pushes now (before a call that needs the row on the server).
+- `GET /data` answers with a presigned URL to a gzip snapshot in S3 (a buffered Lambda response is capped at 6 MB); `?since=<etag>` skips an unchanged download.
+- Online-only features must fail with a clear message offline, never block the screen. Log sync events through `SyncLogService`, with counts and statuses only, never user content.
+- Full design, iOS limitations and tests: `docs/data-loading.md`.
 
 ## Design System Mirror
 

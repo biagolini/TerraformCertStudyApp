@@ -1,0 +1,14 @@
+{
+  "name": "Studium",
+  "short_name": "Studium",
+  "description": "Study for certification and public-service exams, online or offline.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f6fa",
+  "theme_color": "#f5f6fa",
+  "icons": [
+    { "src": "logo/logo-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "logo/logo.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }
+  ]
+}

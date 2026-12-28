@@ -5,6 +5,7 @@ import { AuthService } from '../services/auth.service';
 export const loginGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
-  const valid = await auth.ensureTokenValid();
-  return valid ? router.parseUrl('/') : true;
+  // Offline-safe: a session stored on the device opens the app; a session
+  // Cognito rejects is cleared by AuthService before it sends the user here.
+  return auth.hasStoredSession() ? router.parseUrl('/') : true;
 };

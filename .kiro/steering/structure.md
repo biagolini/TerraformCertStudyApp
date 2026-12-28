@@ -21,6 +21,7 @@ Notes that save a wrong guess:
 
 - The deployment environment is `production`, not `dev`, and it is the only one.
 - Lambda source is in `backend/infrastructure/lambda/<function>/`, not next to the `.tf`: `converse` (Bedrock `converse_stream`, NDJSON), `data` (DynamoDB CRUD and model discovery), `review` (streams `/review` from the AgentCore review agent), `import_*` (AI exam import steps: preprocess, extract, explain, finalize, orchestrated by Step Functions), `mcp_aws_docs` (AWS documentation lookup used by the review agent).
+- Offline-first data layer: `core/services/storage.service.ts` (boot, outbox, sync), `local-db.ts` (IndexedDB), `sync-log.service.ts`, `app-update.service.ts` (service worker), `core/utils/offline-sync.util.ts`; offline e2e test in `frontend/e2e/offline/`.
 - `frontend/src/app/shared/` holds reusable components (theme-toggle, sync-status, domain-badge and others) and pipes.
 - The AgentCore review agent lives in `backend/infrastructure/agent/review_agent/` and ships as a container image.
 - Frontend feature code is one folder per screen under `frontend/src/app/features/`; shared state is in `core/services/`. Global pages: home, profile, settings, costs, notes (`/notes`, all notes), backup, login. Workspace tabs (`/exam/:packId/...`): banks, questions, import (hub, per-exam upload, review), quiz, performance, notes, transcripts, chat, export.

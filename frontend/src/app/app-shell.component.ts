@@ -1,6 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { AuthService } from './core/services/auth.service';
+import { AppUpdateService } from './core/services/app-update.service';
 import { LightboxComponent } from './shared/components/lightbox.component';
 
 @Component({
@@ -61,4 +62,8 @@ import { LightboxComponent } from './shared/components/lightbox.component';
 })
 export class AppShellComponent {
   protected readonly auth = inject(AuthService);
+
+  constructor() {
+    inject(AppUpdateService).start();
+  }
 }

@@ -1,4 +1,4 @@
-import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Note, NoteScope, NoteVersion, countWords, noteExcerpt } from '../models/note.model';
 import { hasAssociation, noteInPack, normalizeScope, planPackDeletion as planNoteDeletion } from '../utils/note-scope.util';
 import { NoteDeletionSettings } from '../models/settings.model';
@@ -12,7 +12,9 @@ import { safeUploadFilename } from '../utils/upload-filename.util';
  * Notes: metadata syncs like every other entity (`NOTE#` rows through
  * StorageService), while the Markdown body is read/written separately
  * through /data/notes/{id}/content, which the Lambda keeps in S3. Bodies are
- * cached in memory for the session so switching between notes is instant.
+ * cached in memory for the session and on the device (StorageService), and
+ * every body is fetched in the background after a sync, so notes can be read
+ * and edited offline; an offline edit is pushed through the outbox.
  */
 @Injectable({ providedIn: 'root' })
 export class NotesService {
@@ -21,6 +23,9 @@ export class NotesService {
 
   private readonly state = signal<Note[]>([]);
   private readonly bodies = new Map<string, string>();
+  /** The note's `updatedAt` each in-memory body corresponds to, so a body changed on another device is fetched again. */
+  private readonly bodyTimes = new Map<string, number>();
+  private prefetching = false;
 
   readonly all = computed(() => [...this.state()].sort((a, b) => b.updatedAt - a.updatedAt));
 
@@ -38,6 +43,44 @@ export class NotesService {
     effect(() => {
       if (this.storage.ready()) this.state.set(this.storage.getNotes());
     });
+    // After each sync, bring every note body onto the device for offline reading.
+    effect(() => {
+      if (this.storage.syncedRevision() > 0) untracked(() => void this.prefetchBodies());
+    });
+  }
+
+  private remember(id: string, body: string, updatedAt: number): void {
+    this.bodies.set(id, body);
+    this.bodyTimes.set(id, updatedAt);
+  }
+
+  /** Downloads the bodies missing from the device or older than their note, three at a time. Stops at the first failure (offline). */
+  private async prefetchBodies(): Promise<void> {
+    if (this.prefetching) return;
+    this.prefetching = true;
+    try {
+      const times = await this.storage.cachedNoteBodyTimes();
+      const stale = this.state().filter(
+        (n) => !this.storage.hasPendingNoteBody(n.id) && (times.get(n.id) ?? -1) < n.updatedAt,
+      );
+      for (let i = 0; i < stale.length; i += 3) {
+        const ok = await Promise.all(stale.slice(i, i + 3).map((n) => this.fetchBody(n).then(() => true, () => false)));
+        if (ok.includes(false)) break;
+      }
+    } finally {
+      this.prefetching = false;
+    }
+  }
+
+  private async fetchBody(note: Pick<Note, 'id' | 'updatedAt'>): Promise<string> {
+    const res = await this.storage.apiFetch(`/data/notes/${encodeURIComponent(note.id)}/content`);
+    let body: string;
+    if (res.status === 404) body = '';
+    else if (!res.ok) throw new Error(`Failed to load the note (HTTP ${res.status}).`);
+    else body = ((await res.json()) as { markdown?: string }).markdown ?? '';
+    this.remember(note.id, body, note.updatedAt);
+    await this.storage.cacheNoteBody(note.id, body, note.updatedAt);
+    return body;
   }
 
   getById(id: string): Note | undefined {
@@ -70,7 +113,10 @@ export class NotesService {
     // must be written first instead of waiting out the sync debounce.
     await this.storage.flushPendingSync();
     if (body) await this.saveBody(note.id, body);
-    else this.bodies.set(note.id, '');
+    else {
+      this.remember(note.id, '', now);
+      void this.storage.cacheNoteBody(note.id, '', now);
+    }
     return note;
   }
 
@@ -98,33 +144,35 @@ export class NotesService {
     return planNoteDeletion(this.state(), packId, this.packIds(), settings);
   }
 
-  /** Returns the cached body, or fetches it. Empty string for a note that has none yet. */
+  /** The body: from memory, from the network, or (offline, or while a local
+   * edit is still waiting to be pushed) from the device. Empty string for a
+   * note that has none yet. Throws only when it is nowhere. */
   async loadBody(id: string): Promise<string> {
+    const updatedAt = this.getById(id)?.updatedAt ?? 0;
     const cached = this.bodies.get(id);
-    if (cached !== undefined) return cached;
-    const res = await this.storage.apiFetch(`/data/notes/${encodeURIComponent(id)}/content`);
-    if (res.status === 404) {
-      this.bodies.set(id, '');
-      return '';
+    if (cached !== undefined && (this.bodyTimes.get(id) ?? 0) >= updatedAt) return cached;
+    if (this.storage.hasPendingNoteBody(id)) {
+      const local = await this.storage.cachedNoteBody(id);
+      if (local !== undefined) return local;
     }
-    if (!res.ok) throw new Error(`Failed to load the note (HTTP ${res.status}).`);
-    const { markdown } = (await res.json()) as { markdown?: string };
-    const body = markdown ?? '';
-    this.bodies.set(id, body);
-    return body;
+    try {
+      return await this.fetchBody({ id, updatedAt });
+    } catch (err) {
+      const local = cached ?? (await this.storage.cachedNoteBody(id));
+      if (local !== undefined) return local;
+      throw err instanceof TypeError ? new Error('This note is not on this device yet. Open it once online to read it offline.') : err;
+    }
   }
 
-  /** Writes the body to S3 (through the API) and refreshes excerpt/word count on the metadata. */
+  /** Saves the body on the device at once and queues it for the API (works
+   * offline), and refreshes excerpt/word count on the metadata. */
   async saveBody(id: string, markdown: string): Promise<void> {
-    const res = await this.storage.apiFetch(`/data/notes/${encodeURIComponent(id)}/content`, {
-      method: 'PUT',
-      body: JSON.stringify({ markdown }),
-    });
-    if (!res.ok) throw new Error(`Failed to save the note (HTTP ${res.status}).`);
-    this.bodies.set(id, markdown);
+    const now = Date.now();
+    this.storage.saveNoteBody(id, markdown);
+    this.remember(id, markdown, now);
     this.persist(
       this.state().map((n) =>
-        n.id === id ? { ...n, excerpt: noteExcerpt(markdown), wordCount: countWords(markdown), updatedAt: Date.now() } : n,
+        n.id === id ? { ...n, excerpt: noteExcerpt(markdown), wordCount: countWords(markdown), updatedAt: now } : n,
       ),
     );
   }
@@ -168,6 +216,7 @@ export class NotesService {
     const ok = await this.storage.deleteItem('notes', id);
     if (!ok) return false;
     this.bodies.delete(id);
+    this.bodyTimes.delete(id);
     this.persist(this.state().filter((n) => n.id !== id));
     return true;
   }

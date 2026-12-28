@@ -20,6 +20,7 @@ The app is organized around the certification: **Certification → Question bank
 - **Student profile** — identity, ecosystems of interest, per-certification status (want to do, studying, earned) and accommodation default
 - **Settings** — languages, theme, models, workspace tabs, quiz toolbar, what deleting a certification does to its notes, password change, AI costs and budget
 - **Backups** — download your data as JSON (one file per table, all certifications or one) from the Backup page; on the AWS side, AWS Backup keeps a daily recovery point of the DynamoDB tables and the assets bucket for 15 days (configurable in Terraform)
+- **Offline-first** — installable web app (service worker); data, mock exams and notes stay on the device and work with no connection, including in airplane mode on an iPhone home-screen app; changes made offline sync automatically when the connection returns (see [docs/data-loading.md](docs/data-loading.md))
 - **Streaming** — responses arrive token-by-token via NDJSON
 - **Multilingual** — English, Portuguese, Spanish and Italian
 - **Auth** — Cognito email/password login (no API keys needed)

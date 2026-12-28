@@ -8,8 +8,10 @@ export const authGuard: CanActivateFn = async () => {
   const router = inject(Router);
   const storage = inject(StorageService);
 
-  const valid = await auth.ensureTokenValid();
-  if (!valid) return router.parseUrl('/login');
+  // No network on this path: a session stored on the device is enough to open
+  // the app with its local data. A session Cognito really rejects is sent to
+  // /login by the first sync (AuthService.getValidToken).
+  if (!auth.hasStoredSession()) return router.parseUrl('/login');
 
   // Wait for storage to finish loading (max 10s)
   if (!storage.ready()) {

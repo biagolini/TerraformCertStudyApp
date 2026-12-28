@@ -78,7 +78,9 @@ All services live in `core/services/` and are `{ providedIn: 'root' }` singleton
 |---------|---------|
 | `AuthService` | Cognito SRP login, token refresh, session restore, offline retry |
 | `BedrockService` | Streams reviews/refinements, chat, the mock-exam tutor and the note copilot via `POST /converse`, plus `/review` and translation (translations cached per content and target language for the session) |
-| `StorageService` | DynamoDB sync layer: local copy of packs/banks/questions/notes/scripts/chats/settings/profile, debounced per-item pushes to `/data/*`, `apiFetch` for other authenticated calls |
+| `StorageService` | Offline-first data layer: device copy in IndexedDB (dataset, note bodies, attempts), a durable outbox of per-item writes pushed to `/data/*`, sync (push then pull) on boot, foreground, `online`, retry timer and "Sync now"; `apiFetch` for other authenticated calls. See [data-loading.md](./data-loading.md) |
+| `SyncLogService` | Diagnostic log of boot and sync events (counts only), kept in IndexedDB; "Copy diagnostic log" in the sync pill |
+| `AppUpdateService` | Service worker lifecycle: update checks on start and foreground, new version used from the next start |
 | `ModelsService` | Fetches available models from `GET /data/models` with static fallback |
 | `QuestionsService` | Local state for questions (CRUD, selection, domain breakdown); `applyCorrection` stores a "Suggest correction" fix through `POST /data/questions/{id}/correction` and swaps the local copy |
 | `PacksService` | Certification (pack) CRUD, active certification, `lastStudiedAt`; deleting purges the local copy of everything it owns (the API cascades) |

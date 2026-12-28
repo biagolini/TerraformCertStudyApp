@@ -10,6 +10,35 @@ import { environment } from '../../../environments/environment';
 import { StorageService } from './storage.service';
 
 const OFFLINE_RETRY_MS = 30 * 60 * 1000;
+/** A token refresh that hangs (captive portal, in-flight Wi-Fi) counts as offline after this. */
+const SESSION_TIMEOUT_MS = 15_000;
+
+class SessionTimeout extends Error {}
+
+/** The session amazon-cognito-identity-js keeps in localStorage, read without
+ * any network call: who is signed in, and whether the id token is still valid.
+ * This is what lets the app open offline with the right account's local data. */
+interface StoredIdentity {
+  sub: string;
+  email: string | null;
+  token: string;
+  expiresAt: number;
+}
+
+function readStoredIdentity(clientId: string): StoredIdentity | null {
+  try {
+    const prefix = `CognitoIdentityServiceProvider.${clientId}`;
+    const user = localStorage.getItem(`${prefix}.LastAuthUser`);
+    const token = user ? localStorage.getItem(`${prefix}.${user}.idToken`) : null;
+    if (!token) return null;
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const claims = JSON.parse(decodeURIComponent(escape(atob(payload)))) as { sub?: string; email?: string; exp?: number };
+    if (!claims.sub) return null;
+    return { sub: claims.sub, email: claims.email ?? null, token, expiresAt: (claims.exp ?? 0) * 1000 };
+  } catch {
+    return null;
+  }
+}
 
 /** Amazon Cognito Identity JS's own Client throws exactly this message when
  * the underlying fetch itself fails (no response at all) — see
@@ -19,7 +48,7 @@ const OFFLINE_RETRY_MS = 30 * 60 * 1000;
  * token, etc.), which always comes back with a response and a Cognito
  * error code instead. */
 function isNetworkFailure(err: unknown): boolean {
-  return (err instanceof Error && err.message === 'Network error') || !navigator.onLine;
+  return err instanceof SessionTimeout || (err instanceof Error && err.message === 'Network error') || !navigator.onLine;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -52,7 +81,9 @@ export class AuthService {
     // Lets StorageService fetch a fresh, auto-refreshed token before every
     // authenticated request instead of relying on a cached one that goes
     // stale once the id token expires (background sync, visibility refresh, etc).
-    this.storage.setTokenProvider(() => this.getValidToken());
+    // Background mode: a sync must never pop the blocking "Refreshing session"
+    // overlay, least of all while offline.
+    this.storage.setTokenProvider(() => this.getValidToken(true));
 
     if (environment.cognito.userPoolId && environment.cognito.clientId) {
       this.userPool = new CognitoUserPool({
@@ -62,7 +93,7 @@ export class AuthService {
       // If we have a stored session, restore it
       if (this.hasToken()) {
         this.isAuthenticated.set(true);
-        this.restoreSession();
+        void this.restoreSession();
       }
     }
 
@@ -128,10 +159,17 @@ export class AuthService {
 
     return new Promise<string>((resolve, reject) => {
       // getSession() automatically refreshes the id token using the refresh token
-      // if the current id token is expired but refresh token is still valid
-      if (!background) this.reauthenticating.set(true);
+      // if the current id token is expired but refresh token is still valid.
+      // navigator.onLine is not trusted to skip the attempt (iOS has reported it
+      // wrong after a resume); it only keeps the blocking overlay away offline.
+      if (!background && navigator.onLine) this.reauthenticating.set(true);
+      let settled = false;
+      const timer = setTimeout(() => done(new SessionTimeout('Session refresh timed out'), null), SESSION_TIMEOUT_MS);
 
-      user.getSession((err: any, session: CognitoUserSession | null) => {
+      const done = (err: any, session: CognitoUserSession | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         if (!background) this.reauthenticating.set(false);
 
         if (err || !session || !session.isValid()) {
@@ -151,7 +189,8 @@ export class AuthService {
         this.setUserInfoFromSession(session);
         this.exitOffline();
         resolve(token);
-      });
+      };
+      user.getSession(done);
     });
   }
 
@@ -231,6 +270,7 @@ export class AuthService {
   }
 
   logout(): void {
+    void this.storage.signOut();
     const user = this.userPool?.getCurrentUser();
     if (user) user.signOut();
     this.isAuthenticated.set(false);
@@ -253,11 +293,17 @@ export class AuthService {
   }
 
   private redirectToLogin(): void {
+    // The stored session is no longer valid (Cognito rejected it): forget it,
+    // or the guards would keep sending the user back into the app.
+    this.userPool?.getCurrentUser()?.signOut();
     this.isAuthenticated.set(false);
     this.ready.set(false);
     this.currentUserEmail.set(null);
     this.exitOffline();
-    this.router.navigate(['/login']);
+    // Called from background syncs too: a navigation that cannot complete
+    // (no /login route in a test, a guard redirect) must not surface as an
+    // unhandled rejection.
+    this.router.navigate(['/login']).catch((err) => console.warn('[auth] redirect to /login failed', err));
   }
 
   private async initStorage(session: CognitoUserSession): Promise<void> {
@@ -277,17 +323,27 @@ export class AuthService {
     this.currentUserEmail.set(typeof email === 'string' ? email : null);
   }
 
+  /** Session restore with no network on the critical path: the account comes
+   * from the session stored on the device, its local data is shown at once,
+   * and the token is refreshed by the first sync (StorageService calls
+   * getValidToken). A session Cognito really rejects then redirects to /login;
+   * an unreachable Cognito only means "offline" and the app keeps working. */
   private async restoreSession(): Promise<void> {
-    const user = this.userPool?.getCurrentUser();
-    if (!user) return;
+    const stored = readStoredIdentity(environment.cognito.clientId);
+    if (!stored) {
+      this.isAuthenticated.set(false);
+      return;
+    }
+    this.currentUserEmail.set(stored.email);
+    const valid = stored.expiresAt > Date.now() + 60_000;
+    if (!valid) console.info('[auth] booting from the stored session; the token is refreshed by the first sync');
+    await this.storage.initialize({ sub: stored.sub, token: valid ? stored.token : null });
+    this.ready.set(true);
+  }
 
-    user.getSession(async (err: any, session: CognitoUserSession | null) => {
-      if (!err && session && session.isValid()) {
-        await this.initStorage(session);
-      } else {
-        this.isAuthenticated.set(false);
-      }
-    });
+  /** True when a signed-in session is stored on this device (used by the route guard). */
+  hasStoredSession(): boolean {
+    return !!this.userPool && !!readStoredIdentity(environment.cognito.clientId);
   }
 
   private hasToken(): boolean {

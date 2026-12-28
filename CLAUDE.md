@@ -57,6 +57,18 @@ why it matters, and what you recommend, then suggest going ahead with the
 improvement. Don't fix unrelated things silently, and don't stay silent
 about them either.
 
+## Offline-first
+
+The student opens the app, finds their data and studies, with or without a
+connection; airplane mode on an iPhone home-screen app is the reference case
+(about 60% of use is iPhone Safari). The device copy is the source of reads
+and writes, AWS is where it syncs. Never put a network call on the boot path
+or in a route guard, never make a study action depend on the API being
+reachable, and choose browser APIs by how they behave on iOS Safari (no
+Background Sync, `online` not always fired). Online-only features (AI,
+imports, backup) fail with a clear message offline. Design, iOS limits and
+the offline tests: `docs/data-loading.md`.
+
 ## Personal use, cost first, and reporting decisions
 
 This application is for personal use. Expect fewer than 3 users in total, and
@@ -186,24 +198,19 @@ Angular 21, standalone components, Signals, `OnPush` everywhere, plain SCSS
   `/data` calls) are intentionally NOT translated — translating only the
   fallback case while the common case still comes back in English from AWS
   would be more confusing than leaving both in English.
-- **Sync architecture** (`StorageService`): `saveQuestions`/`savePacks`/
-  `saveScripts`/`saveChats` diff the incoming array against the previous
-  in-memory snapshot (`diffAndSync`) and debounce-PUT (500ms) only the items
-  that actually changed, one `PUT /data/<kind>/<id>` per item — not the old
-  whole-dataset `PUT /data`. This is what closes the race where an unrelated
-  edit on device B re-sent B's stale local copy of an item device A had just
-  changed, clobbering it: B now only ever touches the item it actually
-  edited. `flushPendingSync()` immediately fires every pending per-item
-  write (used before a reorder-triggered save and before `refresh()` pulls
-  remote data, so a pull never discards an unsaved edit); bulk `PUT /data`
-  still exists (`pushAll`) but is now only used for the one-time
-  localStorage→cloud migration on first login. Concurrent edits to the exact
-  same item are still last-write-wins — that's a harder problem (needs
-  versioning/optimistic-concurrency) this pass didn't attempt. A
-  `visibilitychange` listener re-pulls `/data` when the tab regains focus
-  (throttled to once per 20s) so switching devices doesn't require a full
-  reload; `syncStatus` / `lastError` / `lastSyncedAt` signals drive the
-  header's `SyncStatusComponent` and the Settings drawer's sync row.
+- **Sync architecture** (`StorageService`): offline-first. The device copy
+  (IndexedDB) is the source of reads and writes and the API is where it
+  syncs; boot reads the stored Cognito session and the stored dataset with no
+  network call (never put a remote call on the boot path or in a guard).
+  Every data write goes into a durable outbox through a `StorageService`
+  method (never a direct `fetch` from a feature), one entry per item, pushed
+  oldest first as full-object PUTs or DELETEs by id, so a resend is
+  idempotent. A sync pushes the whole outbox before pulling `GET /data` (a
+  presigned gzip snapshot in S3, `?since=<etag>` skips an unchanged one) and
+  reports success only after the pull is applied and stored. The service
+  worker (`ngsw-config.json`) keeps the app shell on the device. Sync events
+  go to `SyncLogService` (counts only, no user content). Full design, iOS
+  limitations and the offline tests: `docs/data-loading.md`.
 
 ## AI prompts are product surface
 

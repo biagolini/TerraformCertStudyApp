@@ -66,27 +66,35 @@ graph TB
 
 ## Authentication Flow
 
+The app opens with no network: the route guards and the boot read the Cognito session stored on the device (localStorage), never Cognito itself. The token is refreshed by the first sync; only a session Cognito rejects sends the user to `/login`.
+
 ```mermaid
 sequenceDiagram
     participant U as User
     participant App as Angular App
     participant Auth as AuthService (SRP)
+    participant S as StorageService
     participant C as Cognito User Pool
 
-    U->>App: Access site
-    App->>Auth: ensureTokenValid()
-    alt No token
+    U->>App: Open app (service worker serves the shell, online or not)
+    App->>Auth: stored session on this device?
+    alt No stored session
         Auth-->>App: redirect /login
         U->>App: Enter email + password
         App->>Auth: login(email, pwd)
         Auth->>C: InitiateAuth (USER_SRP_AUTH)
         C-->>Auth: JWT tokens (id, access, refresh)
-        Auth-->>App: authenticated
-    else Token valid
-        Auth-->>App: proceed
+    else Stored session
+        Auth->>S: initialize(sub) from the device copy, no network
+        S-->>App: data shown
+        S->>C: background sync refreshes the token (offline: retried later)
     end
     App->>U: Show main app
 ```
+
+## Offline-first data
+
+The device copy (IndexedDB) is what the app reads and writes; every write goes into a durable outbox, and a sync pushes the outbox and then pulls `GET /data` (a gzip snapshot in S3 behind a presigned URL). The app works in airplane mode, and changes made offline sync when the connection returns. Full design, iOS limitations and tests: [data-loading.md](./data-loading.md).
 
 ## Streaming Request Flow
 
@@ -133,6 +141,7 @@ Setting `frontend_deploy_enabled = true` automatically: generates `environment.t
 
 ## Related docs
 
+- [Data loading and offline use](./data-loading.md)
 - [Question ingestion pipeline](./question-ingestion.md)
 - [Bulk exam import pipeline](./question-import-pipeline.md)
 - [DynamoDB schema](./dynamodb-schema.md)

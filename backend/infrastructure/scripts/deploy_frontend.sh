@@ -41,11 +41,25 @@ echo "[3/3] Syncing build to S3 bucket: $S3_BUCKET"
 BUILD_DIR="$FRONTEND_DIR/dist"
 PROFILE_FLAG=${AWS_PROFILE:+--profile "$AWS_PROFILE"}
 
-# Sync hashed assets (JS/CSS chunks) — long cache (1 year), immutable
+# Content-hashed files (main-XXXXXXXX.js, chunk-*.js, styles-*.css, media/)
+# never change under the same name: cache them for a year. --delete is
+# restricted to these patterns and removes chunks of previous builds.
+HASHED=(--exclude "*" --include "*-????????.js" --include "*-????????.css" --include "media/*")
 aws s3 sync "$BUILD_DIR" "s3://$S3_BUCKET" \
   --delete \
   --region "$AWS_REGION" \
   --cache-control "public, max-age=31536000, immutable" \
+  "${HASHED[@]}" \
+  $PROFILE_FLAG
+
+# Everything else keeps its name across builds and must be revalidated:
+# the service worker's ngsw.json and ngsw-worker.js (an immutable copy would
+# keep phones on an old version forever), the manifest, icons, the catalog.
+aws s3 sync "$BUILD_DIR" "s3://$S3_BUCKET" \
+  --delete \
+  --region "$AWS_REGION" \
+  --cache-control "no-cache" \
+  --exclude "*-????????.js" --exclude "*-????????.css" --exclude "media/*" \
   --exclude "index.html" \
   $PROFILE_FLAG
 

@@ -25,6 +25,7 @@ Defaults to follow when adding or changing anything in the stack. Rationale and 
 - Vitest with jsdom for unit tests, specs colocated as `*.spec.ts`.
 - Local dev: `npm start` in `frontend/` (ng serve on :4200); `npm run build`, `npm test`. With `frontend_deploy_enabled = true` in `terraform.tfvars`, `terraform apply` builds the SPA, syncs it to S3 and invalidates CloudFront.
 - The build is static and served from S3 behind CloudFront. Never assume a server-side runtime in the frontend.
+- Offline: Angular service worker (`@angular/service-worker`, `ngsw-config.json`) for the app shell, IndexedDB through the small wrapper in `local-db.ts` (no library) for data. Choose browser APIs by their behaviour on iOS Safari first: no Background Sync, no reliance on the `online` event alone. Only content-hashed files may be cached as immutable; `ngsw.json` and `ngsw-worker.js` are `no-cache`.
 
 ## AI
 

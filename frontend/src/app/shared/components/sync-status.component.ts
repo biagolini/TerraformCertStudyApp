@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { StorageService } from '../../core/services/storage.service';
+import { SyncLogService } from '../../core/services/sync-log.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 
 @Component({
@@ -12,6 +13,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
         type="button"
         class="sync-toggle"
         [class.error]="isError()"
+        [class.offline]="isOffline()"
         [class.spinning]="isSyncing()"
         (click)="onClick()"
         [attr.aria-label]="ariaLabel()"
@@ -27,8 +29,8 @@ import { I18nService } from '../../core/i18n/i18n.service';
             d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3M4 4v5h5M20 20v-5h-5"
           />
         </svg>
-        @if (isError()) {
-          <span class="dot" aria-hidden="true"></span>
+        @if (isError() || isOffline() || pending() > 0) {
+          <span class="dot" [class.muted]="!isError()" aria-hidden="true"></span>
         }
       </button>
 
@@ -44,10 +46,19 @@ import { I18nService } from '../../core/i18n/i18n.service';
           } @else if (isSyncing()) {
             <p class="panel-title">{{ i18n.t('sync.syncing') }}</p>
             <p class="panel-body">{{ i18n.t('sync.pullingLatest') }}</p>
+          } @else if (isOffline()) {
+            <p class="panel-title">{{ i18n.t('sync.offline') }}</p>
+            <p class="panel-body">{{ i18n.t('sync.offlineBody') }}</p>
+            <button type="button" class="retry-btn" (click)="onRetry()">{{ i18n.t('sync.tryAgain') }}</button>
           } @else {
             <p class="panel-title">{{ i18n.t('sync.upToDate') }}</p>
             <p class="panel-body">{{ lastSyncedLabel() }}</p>
           }
+          @if (pending() > 0) {
+            <p class="panel-hint">{{ i18n.t('sync.pending', { n: pending() }) }}</p>
+          }
+          <p class="panel-hint">{{ lastSyncedLabel() }} · {{ storage.storageKind() === 'memory' ? i18n.t('sync.storageMemory') : i18n.t('sync.storageDevice') }}</p>
+          <button type="button" class="diag-btn" (click)="copyLog()">{{ copied() ? i18n.t('sync.logCopied') : i18n.t('sync.copyLog') }}</button>
         </div>
       }
     </div>
@@ -76,6 +87,15 @@ import { I18nService } from '../../core/i18n/i18n.service';
       .sync-toggle:hover {
         color: var(--text-primary);
         background: var(--bg-subtle);
+      }
+      .dot.muted {
+        background: var(--color-amber);
+      }
+      .diag-btn {
+        margin-top: var(--space-xs);
+        font-size: var(--font-size-xs);
+        color: var(--text-muted);
+        text-decoration: underline;
       }
       .sync-toggle.error {
         color: var(--color-red);
@@ -154,7 +174,11 @@ export class SyncStatusComponent {
   protected readonly storage = inject(StorageService);
   protected readonly i18n = inject(I18nService);
 
+  private readonly syncLog = inject(SyncLogService);
   protected readonly panelOpen = signal(false);
+  protected readonly copied = signal(false);
+  readonly pending = this.storage.pendingCount;
+  readonly isOffline = computed(() => this.storage.syncStatus() === 'offline');
 
   readonly isSyncing = computed(() => this.storage.syncStatus() === 'syncing');
   readonly isError = computed(() => this.storage.syncStatus() === 'error');
@@ -168,6 +192,7 @@ export class SyncStatusComponent {
 
   readonly ariaLabel = computed(() => {
     if (this.isError()) return this.i18n.t('sync.failedClickForDetails');
+    if (this.isOffline()) return this.i18n.t('sync.offline');
     if (this.isSyncing()) return this.i18n.t('sync.syncing');
     return this.lastSyncedLabel();
   });
@@ -184,7 +209,7 @@ export class SyncStatusComponent {
   }
 
   onClick(): void {
-    if (this.isError()) {
+    if (this.isError() || this.isOffline()) {
       this.panelOpen.update((open) => !open);
       return;
     }
@@ -198,5 +223,27 @@ export class SyncStatusComponent {
 
   onRetry(): void {
     void this.storage.refresh();
+  }
+
+  /** Copies the diagnostic log (events and counts only, no study content) for troubleshooting a sync on a phone. */
+  async copyLog(): Promise<void> {
+    const text = this.syncLog.asText({
+      userAgent: navigator.userAgent,
+      online: navigator.onLine,
+      standalone: matchMedia('(display-mode: standalone)').matches,
+      serviceWorker: !!navigator.serviceWorker?.controller,
+      storage: this.storage.storageKind(),
+      persisted: this.storage.storagePersisted(),
+      bootSource: this.storage.bootSource(),
+      pending: this.pending(),
+      status: this.storage.syncStatus(),
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      this.copied.set(true);
+      setTimeout(() => this.copied.set(false), 2000);
+    } catch {
+      console.info(text);
+    }
   }
 }

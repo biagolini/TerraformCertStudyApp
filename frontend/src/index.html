@@ -13,10 +13,14 @@
   <link rel="apple-touch-icon" href="logo/logo-180.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Study Assistant">
+  <meta name="apple-mobile-web-app-title" content="Studium">
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Loaded without blocking the first paint: offline or on a captive portal this request
+       can hang, and a render-blocking stylesheet would leave the app blank. The service worker
+       caches it after the first visit; until then the system font is used. -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 </head>
 <body>
   <app-root></app-root>
