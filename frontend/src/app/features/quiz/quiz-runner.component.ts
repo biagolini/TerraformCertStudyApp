@@ -372,7 +372,7 @@ import { QuestionCorrectionComponent } from './question-correction.component';
                 [class.disabled]="answer().checked"
                 (click)="onSelect(opt.letter)"
               >
-                <span class="option-letter">{{ opt.letter }}</span>
+                <span class="option-letter" [class.multi]="isMultiSelect()">{{ opt.letter }}</span>
                 <div class="option-body">
                   @if (showFeedback() && isSelected(opt.letter)) {
                     <div class="your-answer" [class.ok]="opt.isCorrect" [class.bad]="!opt.isCorrect" role="status">
@@ -770,6 +770,9 @@ import { QuestionCorrectionComponent } from './question-correction.component';
       .option-card.correct { border-color: var(--color-green); background: rgba(0, 184, 148, 0.08); }
       .option-card.incorrect { border-color: var(--color-red); background: rgba(214, 48, 49, 0.08); }
       .option-letter { width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: var(--font-size-sm); background: var(--bg-elevated); color: var(--text-secondary); flex-shrink: 0; }
+      /* Square marker when the question takes more than one answer, the usual
+       * checkbox-versus-radio cue; filled on selection like the circle. */
+      .option-letter.multi { border-radius: var(--radius-sm); }
       .option-card.selected .option-letter { background: var(--color-purple); color: #fff; }
       .option-card.correct .option-letter { background: var(--color-green); color: #fff; }
       .option-card.incorrect .option-letter { background: var(--color-red); color: #fff; }
